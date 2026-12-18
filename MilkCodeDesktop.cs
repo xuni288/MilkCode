@@ -13,10 +13,10 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 
 [assembly: AssemblyTitle("MilkCode Desktop")]
-[assembly: AssemblyDescription("MilkCode Desktop 1.0 - OpenAI-compatible AI chat and local agent workbench")]
-[assembly: AssemblyInformationalVersion("1.0.0")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyDescription("MilkCode Desktop 1.0.1 - OpenAI-compatible AI chat and local agent workbench")]
+[assembly: AssemblyInformationalVersion("1.0.1")]
+[assembly: AssemblyVersion("1.0.1.0")]
+[assembly: AssemblyFileVersion("1.0.1.0")]
 
 static class Program
 {
@@ -33,7 +33,7 @@ public class MainForm : Form
 {
     private Microsoft.Web.WebView2.WinForms.WebView2 web;
     private readonly string BaseDir = AppDomain.CurrentDomain.BaseDirectory;
-    private string ConfigDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MilkCodeDesktop");
+    private string ConfigDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MilkCodeDesktop-Release");
     private string DiagFile { get { return Path.Combine(ConfigDir, "diag.log"); } }
     private HttpClient http;
     private CancellationTokenSource currentCts;
@@ -42,7 +42,7 @@ public class MainForm : Form
     private readonly object procsLock = new object();
 
 
-    private string WorkspaceDir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "MilkCode", "workspace"); } }
+    private string WorkspaceDir { get { return Path.Combine(ConfigDir, "workspace"); } }
 
     public MainForm()
     {
