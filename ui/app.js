@@ -1376,8 +1376,8 @@ async function hydrateModelCatalogue() {
 function updateBadges() {
   if (typeof syncModelBadge === 'function') syncModelBadge();
   const cb = $('connBadge');
-  const ok = !!state.key;
-  cb.textContent = ok ? '已配置' : '未配置';
+  const ok = !!(state.key && state.base && chatModel());
+  cb.textContent = ok ? '已配置' : state.key ? '配置未完成' : '未配置';
   cb.className = 'badge' + (ok ? ' ok' : ' warn');
   const hint = $('modeHint');
   const v = state.breaker.enabled ? allVersions().find((x) => x.id === resolveVersionId()) : null;
@@ -1541,9 +1541,9 @@ function boot() {
   $('brVersion').onchange = () => { state.breaker.versionId = $('brVersion').value; saveState(); renderBreaker(); };
   $('brInterval').onchange = () => { saveBreaker(); renderBreaker(); };
   /* model selection: top-bar select is the single source of truth for chat; settings select mirrors it on save/pull */
-  if ($('modelTop')) $('modelTop').onchange = () => { state.model = $('modelTop').value || state.model; saveState(); syncModelBadge(); };
-  if ($('model')) $('model').onchange = () => { if ($('model').value) { state.model = $('model').value; saveState(); syncModelBadge(); } };
-  if ($('modelManual')) $('modelManual').onchange = () => { const m = $('modelManual').value.trim(); if (m) { state.model = m; saveState(); syncModelBadge(); } };
+  if ($('modelTop')) $('modelTop').onchange = () => { state.model = $('modelTop').value || state.model; saveState(); updateBadges(); };
+  if ($('model')) $('model').onchange = () => { if ($('model').value) { state.model = $('model').value; saveState(); updateBadges(); } };
+  if ($('modelManual')) $('modelManual').onchange = () => { const m = $('modelManual').value.trim(); if (m) { state.model = m; saveState(); updateBadges(); } };
   if ($('infiniteEnabled')) $('infiniteEnabled').onchange = () => { persistSettings(); $('setStatus').textContent = state.infinite.enabled ? '无限 N 代已开启，下次响应使用所选主核。' : '无限 N 代已关闭。'; };
   if ($('infiniteMode')) $('infiniteMode').onchange = () => { persistSettings(); $('setStatus').textContent = '已切换无限 N 代主核：' + $('infiniteMode').options[$('infiniteMode').selectedIndex].textContent; };
   $('brEdit').onclick = () => {

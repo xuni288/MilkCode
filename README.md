@@ -1,11 +1,22 @@
-# MilkCode Desktop 1.0.1
+# MilkCode Desktop 1.0.2
 
 面向 Windows 的 AI 对话与本地智能体工作台。界面由原生 HTML/CSS/JavaScript 构成，桌面壳使用 **C# WinForms（.NET Framework 4.6.2）+ WebView2**，无需 Node.js 运行时或前端构建步骤。
 
+**[下载 Windows x64 版](https://github.com/xuni288/MilkCode/releases/download/v1.0.2/MilkCode-1.0.2-win-x64.zip)** · [更新日志与校验文件](https://github.com/xuni288/MilkCode/releases/latest) · [首次配置](#首次配置)
+
+![深色主题下的对话首页](docs/chat.png)
+
+<details>
+<summary>查看浅色主题与模型设置</summary>
+
+![模型、外观与 MCP 设置](docs/settings.png)
+
+</details>
+
 ## 下载即用
 
-1. 打开 **[Releases · v1.0.1](https://github.com/xuni288/MilkCode/releases/tag/v1.0.1)**。
-2. 下载 `MilkCode-1.0.1-win-x64.zip` 与 `MilkCode-1.0.1-win-x64.zip.sha256`（可选校验）。
+1. 打开 **[Releases · v1.0.2](https://github.com/xuni288/MilkCode/releases/tag/v1.0.2)**。
+2. 下载 `MilkCode-1.0.2-win-x64.zip` 与 `MilkCode-1.0.2-win-x64.zip.sha256`（可选校验）。
 3. 将压缩包解压到一个可写目录，运行 `MilkCodeDesktop.exe`。
 
 发行包直接包含可执行文件、界面、内置版本/技能资料与全部运行时依赖，不需要安装 .NET SDK、Node.js 或 Python。
@@ -15,22 +26,24 @@
 **校验下载**（PowerShell，在保存 zip 与 sha256 文件的下载目录运行）：
 
 ```powershell
-$expected = (Get-Content .\MilkCode-1.0.1-win-x64.zip.sha256).Split(' ')[0]
-(Get-FileHash .\MilkCode-1.0.1-win-x64.zip -Algorithm SHA256).Hash.ToLower() -eq $expected
-Expand-Archive .\MilkCode-1.0.1-win-x64.zip -DestinationPath .\MilkCode-1.0.1
-.\MilkCode-1.0.1\MilkCodeDesktop.exe
+$expected = (Get-Content .\MilkCode-1.0.2-win-x64.zip.sha256).Split(' ')[0]
+if ((Get-FileHash .\MilkCode-1.0.2-win-x64.zip -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw 'SHA-256 校验失败' }
+Expand-Archive .\MilkCode-1.0.2-win-x64.zip -DestinationPath .\MilkCode-1.0.2
+.\MilkCode-1.0.2\MilkCodeDesktop.exe
 ```
 
 ## 改了什么
+
+- **1.0.2 界面修复**：窄屏保留会话、技能和智能体侧栏，模型选择与手动填写分行显示，配置不完整时不再显示已配置。
 
 本仓库从原项目源码重建可运行发行版，只处理了与私有服务和个人凭据有关的内容：
 
 - 默认 **Base URL** 留空，删除指向个人私有中转站的默认地址。
 - 删除内置提示词及技能文档中的私有中转站保护段；其余提示词正文、技能文档、脚本、素材均保留。
 - 仓库只收录运行所需源码与资源，不含真实 API Key、账号信息、历史会话或调试日志。
-- **1.0.1 配置隔离**：发行版只读写 `%APPDATA%\MilkCodeDesktop-Release\`，工作目录也位于该配置目录内，不再打开原项目的 `%APPDATA%\MilkCodeDesktop\` 配置、会话、记忆或工作区。即使在同一台电脑、同一个 Windows 账户上与原版并存，首次启动也应是空配置（Base URL 与 API Key 为空）。
+- **自 1.0.1 起配置隔离**：发行版只读写 `%APPDATA%\MilkCodeDesktop-Release\`，工作目录也位于该配置目录内，不再打开原项目的 `%APPDATA%\MilkCodeDesktop\` 配置、会话、记忆或工作区。即使在同一台电脑、同一个 Windows 账户上与原版并存，首次启动也应是空配置（Base URL 与 API Key 为空）。
 
-> **关于 1.0 的问题**：较早的 v1.0 发行包没有携带任何密钥，但沿用了原项目的配置目录。在同一账户上运行过原版时，它会读取该账户原有的登录配置，所以设置页仍会显示原版保存的 Base URL、已掩码的 API Key 和旧记忆。v1.0 已被 v1.0.1 取代，请删除旧的 v1.0 解压目录后使用新版；不需要、也不应该为了重装而删除原版的配置目录。
+> **关于 1.0 的问题**：较早的 v1.0 发行包没有携带任何密钥，但沿用了原项目的配置目录。在同一账户上运行过原版时，它会读取该账户原有的登录配置，所以设置页仍会显示原版保存的 Base URL、已掩码的 API Key 和旧记忆。v1.0 已被 v1.0.2 取代，请删除旧的 v1.0 解压目录后使用新版；不需要、也不应该为了重装而删除原版的配置目录。
 
 ## 功能
 
@@ -93,7 +106,7 @@ Get-ChildItem .\bin -Recurse -Filter MilkCodeDesktop.exe | Select-Object -Expand
 |---|---|
 | 启动提示找不到 WebView2 或初始化失败 | 安装 Evergreen WebView2 Runtime，并确认解压目录可写 |
 | 解压后双击没有界面 | 查看 `%APPDATA%\MilkCodeDesktop-Release\diag.log` 是否有 `webview ready` |
-| 设置页出现以前保存的 Base URL / 密钥 | 确认使用的是 v1.0.1 且运行的是新解压目录内的 EXE；v1.0 会读取同账户原版的 `%APPDATA%\MilkCodeDesktop\`，v1.0.1 只读取独立的 `%APPDATA%\MilkCodeDesktop-Release\` |
+| 设置页出现以前保存的 Base URL / 密钥 | 确认使用的是 v1.0.2 且运行的是新解压目录内的 EXE；v1.0 会读取同账户原版的 `%APPDATA%\MilkCodeDesktop\`，v1.0.2 只读取独立的 `%APPDATA%\MilkCodeDesktop-Release\` |
 | `拉取模型` 返回 401/403 | 检查 API Key、网关是否允许该模型名以及 `/v1/models` 方法 |
 | 界面样式或脚本缺失 | 确认 `MilkCodeDesktop.exe` 同级存在完整的 `ui\` 目录 |
 

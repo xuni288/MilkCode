@@ -13,10 +13,10 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 
 [assembly: AssemblyTitle("MilkCode Desktop")]
-[assembly: AssemblyDescription("MilkCode Desktop 1.0.1 - OpenAI-compatible AI chat and local agent workbench")]
-[assembly: AssemblyInformationalVersion("1.0.1")]
-[assembly: AssemblyVersion("1.0.1.0")]
-[assembly: AssemblyFileVersion("1.0.1.0")]
+[assembly: AssemblyDescription("MilkCode Desktop 1.0.2 - OpenAI-compatible AI chat and local agent workbench")]
+[assembly: AssemblyInformationalVersion("1.0.2")]
+[assembly: AssemblyVersion("1.0.2.0")]
+[assembly: AssemblyFileVersion("1.0.2.0")]
 
 static class Program
 {

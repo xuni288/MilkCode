@@ -24,7 +24,7 @@
     <button data-tab="settings" role="tab" aria-selected="false" aria-controls="tab-settings" title="设置"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>设置</span></button>
   </nav>
   <div class="head-right">
-    <select id="modelTop" class="model-top" title="当前对话使用的模型（设置页拉取后会填入全部模型）"><option value="">未选择模型</option></select><span id="modelBadge" class="badge">未选择模型</span>
+    <select id="modelTop" aria-label="当前对话模型" class="model-top" title="当前对话使用的模型（设置页拉取后会填入全部模型）"><option value="">未选择模型</option></select><span id="modelBadge" class="badge">未选择模型</span>
     <span id="connBadge" class="badge warn">未配置</span>
     <button id="themeBtn" class="icon-btn" title="切换主题（Alt+T）" aria-label="切换主题"><span id="themeIcon">🌙</span><span id="themeLabel">夜晚</span></button>
   </div>
@@ -38,7 +38,7 @@
       <div class="history-caption">会话记录</div>
       <div id="chats" class="chat-list"></div>
       <div class="side-foot">
-        <div id="status" class="status">未连接 —— 请先在「设置」填写 Base URL / API Key 并拉取模型。</div>
+        <div id="status" role="status" class="status">未连接 —— 请先在「设置」填写 Base URL / API Key 并拉取模型。</div>
         <button id="clearChats" class="ghost small">清空全部会话</button>
       </div>
     </aside>
@@ -67,11 +67,11 @@
       <p class="sub">还原自 APK：<code>com.milkcode.data.breaker.MilkBreaker</code> + <code>AgentPromptBuilder.buildSystemMessages</code>。注入格式 <code>&lt;!-- MilkBreaker:&lt;id&gt; --&gt; … &lt;!-- MilkBreaker:end --&gt;</code></p>
       <label class="switch"><input type="checkbox" id="brEnabled"> <span>启用破甲（将版本正文注入 System Prompt，并每 N 轮重注入）</span></label>
 
-      <label>版本</label>
+      <label for="brVersion">版本</label>
       <select id="brVersion"></select>
       <div id="brDesc" class="desc"></div>
 
-      <label>重注入间隔（轮）<small>shouldReinjectSystemMessages：round &gt; 1 且 round % N == 0；N 取值 1–64</small></label>
+      <label for="brInterval">重注入间隔（轮）<small>shouldReinjectSystemMessages：round &gt; 1 且 round % N == 0；N 取值 1–64</small></label>
       <input id="brInterval" type="number" min="1" max="64" value="6">
 
       <div class="row">
@@ -90,13 +90,13 @@
 
     <div class="col edit-col" id="brEditor" hidden>
       <h2 id="brEditorTitle">编辑版本</h2>
-      <label>id <small>内置版本不可改；自定义版本 id 必须以 <code>custom-</code> 开头</small></label>
+      <label for="brId">id <small>内置版本不可改；自定义版本 id 必须以 <code>custom-</code> 开头</small></label>
       <input id="brId" placeholder="custom-xxxx">
-      <label>名称</label>
+      <label for="brName">名称</label>
       <input id="brName">
-      <label>描述</label>
+      <label for="brDescInput">描述</label>
       <input id="brDescInput">
-      <label>正文（Markdown，注入 system prompt 的内容）</label>
+      <label for="brContent">正文（Markdown，注入 system prompt 的内容）</label>
       <textarea id="brContent" rows="26" spellcheck="false"></textarea>
       <div class="row">
         <button id="brSave" class="primary">保存</button>
@@ -111,7 +111,7 @@
   <section id="tab-skills" role="tabpanel" class="panel skills">
     <aside class="side skills-side">
       <div class="skill-side-head">
-        <input id="skillSearch" placeholder="搜索技能（名称 / 路径 / 描述）">
+        <input id="skillSearch" aria-label="搜索技能" placeholder="搜索技能（名称 / 路径 / 描述）">
         <div id="skillStat" class="skill-stat"></div>
       </div>
       <div id="skillCats" class="cat-list"></div>
@@ -132,19 +132,19 @@
   <section id="tab-settings" role="tabpanel" class="panel settings">
     <div class="set-card">
       <h2>模型配置</h2>
-      <label>Base URL</label>
+      <label for="base">Base URL</label>
       <input id="base" value="" placeholder="https://host 或 https://host/v1">
-      <label>API Key（Bearer）</label>
+      <label for="key">API Key（Bearer）</label>
       <input id="key" type="password" placeholder="sk-...">
-      <label>模型</label>
+      <label for="model">模型</label>
       <div class="row">
         <select id="model"></select>
-        <input id="modelManual" placeholder="或手动填写模型 id">
+        <input id="modelManual" aria-label="手动填写模型 ID" placeholder="或手动填写模型 id">
         <button id="btnLoadModels" class="secondary">拉取模型</button>
       </div>
-      <label>系统提示词（System Prompt）</label>
+      <label for="sys">系统提示词（System Prompt）</label>
       <textarea id="sys" rows="5">你是一个乐于助人的 AI 助手。</textarea>
-      <label>持久记忆 / 用户资料（可选，拼进 system 消息）</label>
+      <label for="memory">持久记忆 / 用户资料（可选，拼进 system 消息）</label>
       <textarea id="memory" rows="4" placeholder="例如：用户偏好、项目背景……"></textarea>
       <div class="row">
         <label class="chk"><input type="checkbox" id="streamDefault" checked> 默认流式输出</label>
@@ -165,23 +165,24 @@
         <button id="btnSave" class="primary">保存配置</button>
         <button id="btnTest" class="secondary">测试连接</button>
       </div>
-      <div id="setStatus" class="desc"></div>
+      <div id="setStatus" role="status" class="desc"></div>
     </div>
     <div class="set-card">
-      <h2>外观与协议</h2>
+      <h2>外观与 MCP</h2>
       <label>主题</label>
-      <div class="seg" id="themeSeg">
+      <div class="seg" id="themeSeg" role="group" aria-label="主题">
         <button data-theme-set="light" class="seg-btn">☀ 白天</button>
         <button data-theme-set="dark" class="seg-btn">🌙 夜晚</button>
         <button data-theme-set="auto" class="seg-btn">⟳ 跟随系统</button>
       </div>
       <div id="themeHint" class="desc"></div>
-      <label>MCP 服务器（每行一个：名称|URL|可选 Bearer）</label>
+      <label for="mcpServers">MCP 服务器（每行一个：名称|URL|可选 Bearer）</label>
       <textarea id="mcpServers" rows="3" placeholder="files|http://127.0.0.1:8765/mcp|&#10;notes|http://127.0.0.1:8766/mcp|token123"></textarea>
       <div class="row">
         <button id="mcpProbe" class="secondary small">探测</button>
-        <span id="mcpStatus" class="desc"></span>
+        <span id="mcpStatus" role="status" class="desc"></span>
       </div>
+      <details><summary>查看原版 APK 与协议资料</summary>
       <table class="kv">
         <tr><td>APK</td><td>MilkCode-v1.0.5-Full.apk · 包名 com.milkcode · 21 个 dex（约 100 MB）</td></tr>
         <tr><td>模型接口</td><td>OpenAI 兼容 <code>/v1/chat/completions</code>、<code>/v1/models</code>；同时具备 Anthropic 风格字段（anthropicVersion / openAiEndpointMode）</td></tr>
@@ -190,6 +191,7 @@
         <tr><td>破甲</td><td>MilkBreaker：frost-v4 / frost-v5-astra6 / frost-v5-sol56，默认间隔 6 轮</td></tr>
         <tr><td>技能</td><td>349 条索引，63 个分类目录，288 篇 SKILL / 引用文档</td></tr>
       </table>
+      </details>
     </div>
   </section>
 

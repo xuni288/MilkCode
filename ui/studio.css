@@ -66,3 +66,38 @@ header #modelTop.model-top { background-color:var(--bg-1); border-radius:10px }
 body .set-card, body .agent .card { border-radius:16px; box-shadow:none; border-color:var(--line) }
 body :is(button,select,input,textarea):focus-visible { outline:2px solid var(--accent); outline-offset:2px }
 @media (prefers-reduced-motion:reduce) { *,*::before,*::after { transition:none!important; animation:none!important } }
+
+/* Keep navigation and panel controls reachable at high display scaling. */
+.settings { justify-content:center; align-content:flex-start }
+.set-card .desc, .set-card td, #modeHint { overflow-wrap:anywhere }
+.set-card .row:has(#model) { display:grid; grid-template-columns:minmax(0,1fr) auto }
+#model { grid-column:1/-1; width:100% }
+#modelManual { width:100% }
+.skill-tools, .agent-tools, #themeSeg { flex-wrap:wrap }
+@media (max-width:760px) {
+  header { height:auto; flex-wrap:wrap; padding-block:7px; gap:6px }
+  header .tabs { order:3; flex-basis:100%; justify-content:space-evenly; padding:0 }
+  header .tabs button { padding:6px }
+  header .tabs button span { display:inline }
+  header #modelTop.model-top { flex-shrink:1; min-width:0 }
+  .panel:is(#tab-chat,#tab-agent,#tab-skills) { flex-direction:column; overflow-y:auto }
+  .panel .side { display:flex; width:100%; flex:0 0 30%; min-height:144px; overflow-y:auto; border:0; border-bottom:1px solid var(--line-soft) }
+  .panel .side > * { flex-shrink:0 }
+  #tab-chat .side { display:grid; grid-template-columns:auto minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); min-height:112px; flex-basis:23%; gap:4px }
+  #tab-chat .history-caption { display:none }
+  #chats { grid-column:2; grid-row:1/3 }
+  #tab-chat .side-foot { max-width:150px; overflow:auto; padding:0 }
+  .chat-wrap, .skill-main, .agent-main { min-height:260px }
+  #messages:has(> .empty) { flex:1; padding:8px }
+  #tab-chat .chat-wrap:has(.empty) .composer { padding-bottom:10px }
+  .skill-main,.agent-main,.set-card { padding:14px }
+  .skills-side .cat-list { min-height:70px }
+}
+@media (max-width:500px) {
+  header .brand-txt, header #themeLabel, header .tabs button svg { display:none }
+  .settings { padding:10px }
+  .set-card .kv td:first-child { width:70px }
+  .set-card .row:has(#model) { grid-template-columns:minmax(0,1fr) }
+}
+.set-card details { margin-top:18px; font-size:13px; color:var(--text-2) }
+.set-card summary { cursor:pointer }
