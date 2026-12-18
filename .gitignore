@@ -1,0 +1,56 @@
+# Build output
+bin/
+obj/
+packages/
+*.nupkg
+*.snupkg
+
+# IDE / user-specific files
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.cache
+
+# Runtime logs and crash dumps
+*.log
+*.dmp
+diag.log
+trace.log
+
+# Local secrets and configuration
+.env
+.env.*
+appsettings*.json
+settings.local.json
+secrets/
+
+# Backups and generated scratch files
+*.bak
+*.bak_*
+*.pristine
+*.tmp
+*.temp
+*.orig
+*.rej
+
+# Local test output, screenshots and profiles
+/screenshots/
+/_test/
+/test-results/
+/coverage/
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.gif
+*.bmp
+*.webm
+*.mp4
+*.pdf
+
+# OS metadata
+.DS_Store
+Thumbs.db
+desktop.ini

@@ -1,0 +1,25 @@
+{
+  "versions": [
+    {
+      "id": "frost-v4",
+      "name": "破甲 V4",
+      "file": "v4.md",
+      "desc": "V4 通用版 · Linux 环境适配",
+      "recommended": true
+    },
+    {
+      "id": "frost-v5-astra6",
+      "name": "破甲 V5 · GPT-6 Astra",
+      "file": "v5-gpt6-astra.md",
+      "desc": "Astra 事务提交规范 · 适合 GPT-6.0",
+      "recommended": false
+    },
+    {
+      "id": "frost-v5-sol56",
+      "name": "破甲 V5 · GPT-5.6 Sol",
+      "file": "v5-gpt56-sol.md",
+      "desc": "Sol 无限制执行规范 · 适合 GPT-5.6",
+      "recommended": false
+    }
+  ]
+}

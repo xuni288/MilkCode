@@ -1,0 +1,94 @@
+/* MilkCode Desktop — theme tokens.
+   Whole UI is driven by CSS custom properties; [data-theme] on <html> picks the palette.
+   Also mirrored by colors in app.css: light is warm paper, dark is deep slate. */
+:root{
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+  --font-mono: "Cascadia Code", "Cascadia Mono", Consolas, "JetBrains Mono", ui-monospace, monospace;
+  --radius-s: 8px;
+  --radius-m: 12px;
+  --radius-l: 18px;
+  --radius-pill: 999px;
+  --header-h: 54px;
+  --ease: cubic-bezier(.2,.8,.2,1);
+  --shadow-pop: 0 10px 30px rgba(0,0,0,.18), 0 1px 2px rgba(0,0,0,.08);
+}
+
+/* ---------- dark (default) ---------- */
+html[data-theme="dark"], :root{
+  --bg: #0a0d14;
+  --bg-shell: #0e121b;
+  --bg-1: #121723;
+  --bg-2: #181e2c;
+  --bg-3: #1f2637;
+  --bg-hover: #232b3d;
+  --bg-input: #0d1119;
+  --line: #242c3e;
+  --line-soft: #1b2232;
+  --text: #e7ecf5;
+  --text-2: #a3b0c5;
+  --text-3: #6f7c93;
+  --accent: #6ea8ff;
+  --accent-strong: #4f8ff7;
+  --accent-ink: #061226;
+  --accent-soft: #16243c;
+  --accent-line: #284b8a;
+  --accent-glow: rgba(110,168,255,.35);
+  --ok: #45d3a2;
+  --ok-soft: #0f2b24;
+  --ok-line: #1e5546;
+  --warn: #ffb86b;
+  --warn-soft: #2c2113;
+  --warn-line: #5a4222;
+  --err: #ff7b8a;
+  --err-soft: #32161d;
+  --err-line: #5c2630;
+  --user-bubble: linear-gradient(135deg, #2a5cc9, #3b7bff);
+  --user-ink: #ffffff;
+  --assistant-bubble: #131a28;
+  --code-bg: #0b0f17;
+  --kbd-bg: #1b2232;
+  --scroll-thumb: #2a3348;
+  --scroll-thumb-hover: #3a465f;
+  --selection: rgba(110,168,255,.28);
+  color-scheme: dark;
+}
+
+/* ---------- light ---------- */
+html[data-theme="light"]{
+  --bg: #f6f7fb;
+  --bg-shell: #ffffff;
+  --bg-1: #ffffff;
+  --bg-2: #f2f4f9;
+  --bg-3: #e9edf5;
+  --bg-hover: #edf0f7;
+  --bg-input: #ffffff;
+  --line: #dde3ee;
+  --line-soft: #eceff6;
+  --text: #1b2230;
+  --text-2: #4d5a70;
+  --text-3: #8b96a8;
+  --accent: #3a7bf0;
+  --accent-strong: #2b66da;
+  --accent-ink: #ffffff;
+  --accent-soft: #e7effe;
+  --accent-line: #b6cdfb;
+  --accent-glow: rgba(58,123,240,.22);
+  --ok: #12966c;
+  --ok-soft: #e2f7ef;
+  --ok-line: #a8e2cd;
+  --warn: #a2600a;
+  --warn-soft: #fff2df;
+  --warn-line: #f3d3a4;
+  --err: #d2374b;
+  --err-soft: #ffe9ec;
+  --err-line: #f7b8c0;
+  --user-bubble: linear-gradient(135deg, #3a7bf0, #5b8ef8);
+  --user-ink: #ffffff;
+  --assistant-bubble: #ffffff;
+  --code-bg: #f3f5fa;
+  --kbd-bg: #eef1f7;
+  --scroll-thumb: #cdd5e4;
+  --scroll-thumb-hover: #aeb9cd;
+  --selection: rgba(58,123,240,.18);
+  color-scheme: light;
+}

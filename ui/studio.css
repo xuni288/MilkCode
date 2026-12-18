@@ -1,0 +1,68 @@
+/* MilkCode Studio — local typography, no remote assets. */
+html:root {
+  --bg:#151618; --bg-shell:#101113; --bg-1:#1d1e21; --bg-2:#242529; --bg-3:#303135;
+  --bg-hover:#2a2b2e; --bg-input:#18191c; --line:#383a3e; --line-soft:#292b2f;
+  --text:#f3f3f1; --text-2:#c4c5c6; --text-3:#9a9ca3; --accent:#82debf; --accent-strong:#66c9aa;
+  --accent-soft:#19332e; --accent-ink:#09291f; --accent-line:#326452; --accent-glow:#5bceae20;
+  --studio-shadow:0 6px 24px #0002,0 1px 3px #0001;
+}
+html:root[data-theme="light"] {
+  --bg:#fff; --bg-shell:#f7f8f8; --bg-1:#fff; --bg-2:#f3f4f4; --bg-3:#e8ebea;
+  --bg-hover:#eceeed; --bg-input:#fff; --line:#dce0df; --line-soft:#e9ebeb;
+  --text:#1a201e; --text-2:#434d49; --text-3:#66716d; --accent:#08785d; --accent-strong:#05644e;
+  --accent-soft:#e0f4ed; --accent-ink:white; --accent-line:#a7d7c8; --accent-glow:#0f896515;
+  --studio-shadow:0 8px 30px #10291f0a,0 1px 4px #10291f09;
+}
+body header { background:var(--bg); border-bottom:1px solid var(--line-soft); box-shadow:none; backdrop-filter:none }
+header .brand .logo,.messages .empty-logo { background:var(--text); color:var(--bg); box-shadow:none; border:0 }
+header .brand-txt b { letter-spacing:-.45px }
+header .tabs { background:transparent; border:0; box-shadow:none }
+header .tabs button.on { background:var(--bg-2); box-shadow:none; color:var(--text); border-radius:9px }
+header #modelTop.model-top { background-color:var(--bg-1); border-radius:10px }
+#tab-chat .side { background:var(--bg-shell); border-right:1px solid var(--line-soft); gap:10px }
+#newChat.primary { background:var(--bg-1); border:1px solid var(--line); color:var(--text); border-radius:10px; text-align:left; box-shadow:0 1px 2px #00000008; padding:10px 13px }
+#newChat:hover { background:var(--bg-hover); border-color:var(--accent-line) }
+.history-caption { color:var(--text-3); padding:12px 10px 0; font-size:12px; font-weight:600 }
+#chats .chat-item { padding:10px; gap:9px; align-items:center }
+#chats .chat-item::before { content:''; width:12px; height:10px; flex:none; border:1.4px solid currentColor; border-radius:4px 4px 4px 1px; opacity:.65 }
+#chats .chat-item.on { background:var(--bg-3); color:var(--text) }
+#chats .chat-item.on::before { color:var(--accent); opacity:1 }
+#tab-chat .chat-wrap { background:var(--bg); --column:780px; --pad:max(20px, calc((100% - var(--column))/2)) }
+#messages { background:none; padding:28px var(--pad); gap:24px; scroll-behavior:auto; min-height:0 }
+#messages .msg { flex:none; min-width:0; max-width:100%; animation:none }
+#messages .msg.assistant:not(.error) .msg-bubble { padding:2px 0; background:none; border:0; box-shadow:none; max-width:100% }
+#messages .msg.user:not(.error) { max-width:min(80%,56ch); align-self:flex-end }
+#messages .msg.user:not(.error) .msg-bubble { padding:10px 16px; border:1px solid var(--line-soft); background:linear-gradient(140deg,var(--bg-2),var(--bg-3)); border-radius:18px 18px 7px 18px; box-shadow:none }
+#messages .msg.user:not(.error) .body { color:var(--text) }
+#messages .body { font-size:15px; line-height:1.78; overflow-wrap:anywhere }
+#messages pre.codeblock { border-radius:14px; padding:16px; background:var(--bg-shell); color:var(--text) }
+#messages .meta { font-size:11.5px; color:var(--text-3) }
+#messages .empty { min-height:180px; padding:12px; gap:12px; margin:auto }
+#messages .empty-logo { width:48px; height:48px; border-radius:15px; position:relative; margin-bottom:8px; font:700 24px/1 'Segoe UI',sans-serif }
+#messages .empty-logo::after { content:''; position:absolute; bottom:-3px; right:-3px; width:12px; height:12px; background:var(--accent); border:3px solid var(--bg); border-radius:50% }
+#messages .empty-title { font-size:clamp(23px,2.4vw,32px); line-height:1.32; letter-spacing:-.045em; font-weight:600 }
+#messages .empty-sub { font-size:14px; max-width:38em; color:var(--text-3) }
+#tab-chat .composer { padding:0 var(--pad) 24px; border:0; background:none; display:flex; flex-direction:column; gap:8px }
+#tab-chat .composer-toolbar { width:100%; margin:0; padding:0 5px; flex-wrap:wrap }
+#tab-chat .composer-row { width:100%; max-width:none; margin:0; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; align-items:center; background:var(--bg-1); border:1px solid var(--line); border-radius:20px; padding:14px 14px 12px 18px; box-shadow:var(--studio-shadow) }
+#tab-chat .composer-row:focus-within { border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-glow),var(--studio-shadow) }
+#prompt { grid-column:1/-1; width:100%; min-width:0; font-size:15px; line-height:1.6; background:none; resize:vertical }
+.key-guide { grid-row:2; grid-column:1; color:var(--text-3); font-size:11px }
+.key-guide kbd { font:inherit; padding:2px 5px; border:1px solid var(--line-soft); background:var(--bg-2); border-radius:5px }
+#sendBtn.primary { grid-column:2; grid-row:2; background:var(--text); color:var(--bg); height:34px; min-width:74px; padding:0 13px; border:0; border-radius:11px; box-shadow:none }
+#sendBtn::after { content:'↑'; font-size:16px; margin-left:6px }
+#sendBtn:enabled:hover { background:var(--accent); color:var(--accent-ink) }
+#tab-chat .chat-wrap:has(.messages > .empty) { justify-content:center }
+@media (min-height:620px) {
+  #messages:has(> .empty) { flex:none; padding-bottom:24px }
+  #tab-chat .chat-wrap:has(.empty) .composer { padding-bottom:9vh }
+}
+@media (max-height:560px),(max-width:760px) {
+  #tab-chat .composer { padding-bottom:10px }
+  #tab-chat .composer-row { display:flex; padding:9px; align-items:flex-end }
+  .key-guide { display:none }
+  #messages { padding-block:12px }
+}
+body .set-card, body .agent .card { border-radius:16px; box-shadow:none; border-color:var(--line) }
+body :is(button,select,input,textarea):focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+@media (prefers-reduced-motion:reduce) { *,*::before,*::after { transition:none!important; animation:none!important } }

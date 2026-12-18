@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>MilkCode Desktop</title>
+<script>(function(){try{var t=localStorage.getItem('milkcode.theme');if(!t){t=(window.matchMedia&&window.matchMedia('(prefers-color-scheme: light)').matches)?'light':'dark';}document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
+<link rel="stylesheet" href="theme.css">
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="studio.css">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <div class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16"><path d="M4 19V7.2c0-.7.8-1 1.2-.5L12 14l6.8-7.3c.4-.5 1.2-.2 1.2.5V19" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+    <div class="brand-txt"><b>MilkCode</b><span class="ver">Desktop</span></div>
+  </div>
+  <nav class="tabs" id="tabs" role="tablist" aria-label="主导航">
+    <button data-tab="chat" class="on" role="tab" aria-selected="true" aria-controls="tab-chat" title="对话"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><span>对话</span></button>
+    <button data-tab="breaker" role="tab" aria-selected="false" aria-controls="tab-breaker" title="破甲 MilkBreaker"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M13 3 5 13h6l-1 8 9-11h-6z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><span>破甲</span></button>
+    <button data-tab="skills" role="tab" aria-selected="false" aria-controls="tab-skills" title="技能库"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="13" y="4" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="4" y="13" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="13" y="13" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg><span>技能库</span></button>
+    <button data-tab="agent" role="tab" aria-selected="false" aria-controls="tab-agent" title="智能体"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><rect x="5" y="8" width="14" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="9.5" cy="13" r="1.2" fill="currentColor"/><circle cx="14.5" cy="13" r="1.2" fill="currentColor"/><path d="M12 4v4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>智能体</span></button>
+    <button data-tab="settings" role="tab" aria-selected="false" aria-controls="tab-settings" title="设置"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>设置</span></button>
+  </nav>
+  <div class="head-right">
+    <select id="modelTop" class="model-top" title="当前对话使用的模型（设置页拉取后会填入全部模型）"><option value="">未选择模型</option></select><span id="modelBadge" class="badge">未选择模型</span>
+    <span id="connBadge" class="badge warn">未配置</span>
+    <button id="themeBtn" class="icon-btn" title="切换主题（Alt+T）" aria-label="切换主题"><span id="themeIcon">🌙</span><span id="themeLabel">夜晚</span></button>
+  </div>
+</header>
+
+<main>
+  <!-- tab: chat -->
+  <section id="tab-chat" role="tabpanel" class="panel on">
+    <aside class="side">
+      <button id="newChat" class="primary wide">＋ 新建会话</button>
+      <div class="history-caption">会话记录</div>
+      <div id="chats" class="chat-list"></div>
+      <div class="side-foot">
+        <div id="status" class="status">未连接 —— 请先在「设置」填写 Base URL / API Key 并拉取模型。</div>
+        <button id="clearChats" class="ghost small">清空全部会话</button>
+      </div>
+    </aside>
+    <div class="chat-wrap">
+      <div id="messages" class="messages"></div>
+      <div class="composer">
+        <div class="composer-toolbar">
+          <span id="modeHint" class="hint"></span>
+          <span class="spacer"></span>
+          <label class="chk"><input type="checkbox" id="streamChk"> 流式输出</label>
+          <button id="stopBtn" class="secondary small" style="display:none">停止</button>
+        </div>
+        <div class="composer-row">
+          <textarea id="prompt" rows="2" aria-label="输入消息" placeholder="给 MilkCode 发送消息…"></textarea>
+          <button id="sendBtn" class="primary send">发送</button>
+          <span class="key-guide"><kbd>Enter</kbd> 发送　<kbd>Shift</kbd> + <kbd>Enter</kbd> 换行</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- tab: breaker -->
+  <section id="tab-breaker" role="tabpanel" class="panel breaker">
+    <div class="col config-col">
+      <h2>破甲 · MilkBreaker</h2>
+      <p class="sub">还原自 APK：<code>com.milkcode.data.breaker.MilkBreaker</code> + <code>AgentPromptBuilder.buildSystemMessages</code>。注入格式 <code>&lt;!-- MilkBreaker:&lt;id&gt; --&gt; … &lt;!-- MilkBreaker:end --&gt;</code></p>
+      <label class="switch"><input type="checkbox" id="brEnabled"> <span>启用破甲（将版本正文注入 System Prompt，并每 N 轮重注入）</span></label>
+
+      <label>版本</label>
+      <select id="brVersion"></select>
+      <div id="brDesc" class="desc"></div>
+
+      <label>重注入间隔（轮）<small>shouldReinjectSystemMessages：round &gt; 1 且 round % N == 0；N 取值 1–64</small></label>
+      <input id="brInterval" type="number" min="1" max="64" value="6">
+
+      <div class="row">
+        <button id="brEdit" class="secondary">编辑此版本</button>
+        <button id="brDuplicate" class="secondary">复制为自定义版本</button>
+      </div>
+
+      <hr>
+      <h3>版本正文预览</h3>
+      <pre id="brPreview" class="preview"></pre>
+
+      <hr>
+      <h3>自定义版本</h3>
+      <div id="customList" class="custom-list"></div>
+    </div>
+
+    <div class="col edit-col" id="brEditor" hidden>
+      <h2 id="brEditorTitle">编辑版本</h2>
+      <label>id <small>内置版本不可改；自定义版本 id 必须以 <code>custom-</code> 开头</small></label>
+      <input id="brId" placeholder="custom-xxxx">
+      <label>名称</label>
+      <input id="brName">
+      <label>描述</label>
+      <input id="brDescInput">
+      <label>正文（Markdown，注入 system prompt 的内容）</label>
+      <textarea id="brContent" rows="26" spellcheck="false"></textarea>
+      <div class="row">
+        <button id="brSave" class="primary">保存</button>
+        <button id="brCancel" class="secondary">取消</button>
+        <button id="brNew" class="secondary">新建空版本</button>
+      </div>
+      <div id="brEditMsg" class="desc"></div>
+    </div>
+  </section>
+
+  <!-- tab: skills -->
+  <section id="tab-skills" role="tabpanel" class="panel skills">
+    <aside class="side skills-side">
+      <div class="skill-side-head">
+        <input id="skillSearch" placeholder="搜索技能（名称 / 路径 / 描述）">
+        <div id="skillStat" class="skill-stat"></div>
+      </div>
+      <div id="skillCats" class="cat-list"></div>
+    </aside>
+    <div class="skill-main">
+      <div class="skill-head">
+        <div id="skillMeta" class="skill-meta">从左侧选择一个分类或技能查看正文</div>
+        <div class="skill-tools">
+          <button id="skillAppend" class="primary small">追加到系统提示词</button>
+          <button id="skillCopy" class="secondary small">复制正文</button>
+          <button id="skillPath" class="secondary small">复制 APK 内路径</button>
+        </div>
+      </div>
+      <div id="skillView" class="skill-view"><div class="skill-empty">左侧选择一个分类或技能以查看正文。</div></div>
+    </div>  </section>
+
+  <!-- tab: settings -->
+  <section id="tab-settings" role="tabpanel" class="panel settings">
+    <div class="set-card">
+      <h2>模型配置</h2>
+      <label>Base URL</label>
+      <input id="base" value="" placeholder="https://host 或 https://host/v1">
+      <label>API Key（Bearer）</label>
+      <input id="key" type="password" placeholder="sk-...">
+      <label>模型</label>
+      <div class="row">
+        <select id="model"></select>
+        <input id="modelManual" placeholder="或手动填写模型 id">
+        <button id="btnLoadModels" class="secondary">拉取模型</button>
+      </div>
+      <label>系统提示词（System Prompt）</label>
+      <textarea id="sys" rows="5">你是一个乐于助人的 AI 助手。</textarea>
+      <label>持久记忆 / 用户资料（可选，拼进 system 消息）</label>
+      <textarea id="memory" rows="4" placeholder="例如：用户偏好、项目背景……"></textarea>
+      <div class="row">
+        <label class="chk"><input type="checkbox" id="streamDefault" checked> 默认流式输出</label>
+      </div>
+      <label class="chk"><input type="checkbox" id="infiniteEnabled"> 无限 N 代</label>
+      <div class="row">
+        <select id="infiniteMode" aria-label="无限 N 代主核" disabled>
+          <option value="n3">N3</option>
+          <option value="flash-1214">准则 · flash-1214</option>
+          <option value="spec-1214">规范 · spec-1214</option>
+          <option value="press-max">高强 · press-max</option>
+          <option value="supreme-1214">四件套 · supreme-1214</option>
+        </select>
+        <span id="infiniteStatus" class="desc" role="status" aria-live="polite">已关闭</span>
+      </div>
+      <div class="desc">独立注入所选原文；副作用仅在当前流式响应内处理，不写入你的系统提示词或历史会话。关闭后保留所选档位。</div>
+      <div class="row">
+        <button id="btnSave" class="primary">保存配置</button>
+        <button id="btnTest" class="secondary">测试连接</button>
+      </div>
+      <div id="setStatus" class="desc"></div>
+    </div>
+    <div class="set-card">
+      <h2>外观与协议</h2>
+      <label>主题</label>
+      <div class="seg" id="themeSeg">
+        <button data-theme-set="light" class="seg-btn">☀ 白天</button>
+        <button data-theme-set="dark" class="seg-btn">🌙 夜晚</button>
+        <button data-theme-set="auto" class="seg-btn">⟳ 跟随系统</button>
+      </div>
+      <div id="themeHint" class="desc"></div>
+      <label>MCP 服务器（每行一个：名称|URL|可选 Bearer）</label>
+      <textarea id="mcpServers" rows="3" placeholder="files|http://127.0.0.1:8765/mcp|&#10;notes|http://127.0.0.1:8766/mcp|token123"></textarea>
+      <div class="row">
+        <button id="mcpProbe" class="secondary small">探测</button>
+        <span id="mcpStatus" class="desc"></span>
+      </div>
+      <table class="kv">
+        <tr><td>APK</td><td>MilkCode-v1.0.5-Full.apk · 包名 com.milkcode · 21 个 dex（约 100 MB）</td></tr>
+        <tr><td>模型接口</td><td>OpenAI 兼容 <code>/v1/chat/completions</code>、<code>/v1/models</code>；同时具备 Anthropic 风格字段（anthropicVersion / openAiEndpointMode）</td></tr>
+        <tr><td>User-Agent</td><td><code>MilkCode/1.0 (Android)</code>（与原版对齐）</td></tr>
+        <tr><td>登录协议</td><td>RSA-OAEP-SHA256 + AES-256-GCM（password-v2）</td></tr>
+        <tr><td>破甲</td><td>MilkBreaker：frost-v4 / frost-v5-astra6 / frost-v5-sol56，默认间隔 6 轮</td></tr>
+        <tr><td>技能</td><td>349 条索引，63 个分类目录，288 篇 SKILL / 引用文档</td></tr>
+      </table>
+    </div>
+  </section>
+
+  <!-- tab: agent -->
+  <section id="tab-agent" role="tabpanel" class="panel agent">
+    <aside class="side">
+      <h3>智能体面板</h3>
+      <label class="chk"><input type="checkbox" id="agentEnabled"> 启用工具循环</label>
+      <div class="desc">开启后模型可调用：终端 / 文件 / 记忆 / 计划 / 目标 / 技能 / 网页搜索 / 浏览器操作。</div>
+      <label>计划（update_plan）</label>
+      <div id="agentPlan" class="agent-plan"></div>
+      <label>目标（create_goal）</label>
+      <div id="agentGoal" class="agent-goal"></div>
+      <label>角色扮演（character_memory）</label>
+      <div class="row"><button id="agentRoleOn" class="secondary small" type="button" aria-pressed="false">开启角色模式</button><button id="agentRoleOff" class="secondary small" type="button" aria-pressed="true">关闭</button></div>
+      <div id="agentRoleStat" class="desc"></div>
+      <label>运行统计</label>
+      <div id="agentStats" class="desc"></div>
+    </aside>
+    <div class="agent-main">
+      <p class="agent-intro">这是智能体的运行面板：查看模型通过工具循环写下的记忆与当前会话状态。<b>MEMORY.md</b> 是跨会话的真实持久记忆；<b>CHARACTER.md</b> 是角色扮演专用的虚构剧情记忆；<b>计划 / 目标 / 待回答的提问</b>只属于当前会话，由模型调用 update_plan / create_goal / request_user_input 时产生。要让模型真正调用这些工具，请先在左侧勾选「启用工具循环」。</p>
+      <div class="agent-tools">
+        <button id="agentRefresh" class="secondary small">刷新</button>
+        <button id="agentClearMem" class="secondary small">清空 MEMORY.md</button>
+        <button id="agentClearChr" class="secondary small">清空角色记忆</button>
+        <button id="agentAskToggle" class="secondary small">待回答提问</button>
+      </div>
+      <div id="agentNotice" class="agent-notice" role="status" aria-live="polite"></div>
+      <h3>持久记忆 MEMORY.md（memory_get / memory_write）</h3>
+      <div id="agentMemMeta" class="desc"></div>
+      <pre id="agentMem" class="agent-view"></pre>
+      <h3>角色记忆 CHARACTER.md（character_memory_get / write）</h3>
+      <div id="agentChrMeta" class="desc"></div>
+      <pre id="agentChr" class="agent-view"></pre>
+      <h3>待回答的提问（request_user_input）</h3>
+      <div id="agentAsk" class="agent-ask"></div>
+    </div>
+  </section>
+</main>
+
+<!-- Dockable browser pane (used by browser_use: click / scroll / screenshot / wait_for_selector) -->
+<div id="browserDock" class="browser-dock" hidden>
+  <div class="bd-head">
+    <span class="bd-dot"></span>
+    <span id="bdTitle" class="bd-title">浏览器</span>
+    <span id="bdUrl" class="bd-url"></span>
+    <button id="bdClose" class="icon-btn" title="关闭浏览器面板">✕</button>
+  </div>
+  <div id="bdStage" class="bd-stage"></div>
+  <div id="bdStatus" class="bd-status">等待操作…</div>
+</div>
+
+<script src="agent.js"></script>
+<script src="browser_bridge.js"></script>
+<script src="agent_engine.js"></script>
+<script src="mcp.js"></script>
+<script src="data_versions.js"></script>
+<script src="data_pages.js"></script>
+<script src="app.js"></script>
+<script src="infinite-gen-n.js"></script>
+</body>
+</html>
