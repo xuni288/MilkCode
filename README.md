@@ -12,11 +12,13 @@
 
 **系统要求**：Windows 10 / 11 x64，已安装 Microsoft Edge WebView2 Runtime（Evergreen）和 .NET Framework 4.6.2 或更高版本（Windows 10/11 通常已自带）。
 
-**校验下载**（PowerShell，在解压目录运行）：
+**校验下载**（PowerShell，在保存 zip 与 sha256 文件的下载目录运行）：
 
 ```powershell
 $expected = (Get-Content .\MilkCode-1.0-win-x64.zip.sha256).Split(' ')[0]
 (Get-FileHash .\MilkCode-1.0-win-x64.zip -Algorithm SHA256).Hash.ToLower() -eq $expected
+Expand-Archive .\MilkCode-1.0-win-x64.zip -DestinationPath .\MilkCode-1.0
+.\MilkCode-1.0\MilkCodeDesktop.exe
 ```
 
 ## 改了什么
