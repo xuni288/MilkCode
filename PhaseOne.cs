@@ -70,6 +70,9 @@ public partial class MainForm {
         return full;
     }
     void Approve(string detail){
-        if(detail.Length>650||MessageBox.Show(this,detail,"允许本次操作？",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)throw new UnauthorizedAccessException("未批准操作或内容过长");
+        bool allowed = detail.Length<=650 && MessageBox.Show(this,detail,"允许本次操作？",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)==DialogResult.Yes;
+        string operation = detail.StartsWith("fs.") ? detail.Split((char)10)[0] : "本地命令";
+        Reply("{\"type\":\"approvalDecision\",\"operation\":"+JsonEx.Quote(operation)+",\"allowed\":"+(allowed?"true":"false")+"}");
+        if(!allowed) throw new UnauthorizedAccessException("未批准操作或内容过长");
     }
 }

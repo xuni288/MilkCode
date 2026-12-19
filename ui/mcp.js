@@ -43,7 +43,7 @@
         if (ac) { try { ac.abort(); } catch (e) { /* already settled */ } }
         reject(new Error(label + '_TIMEOUT: ' + timeoutMs + ' ms 内无响应'));
       }, timeoutMs);
-      Promise.resolve().then(function () { return fetch(url, options); }).then(function (res) {
+      Promise.resolve().then(function () { return fetch(url, {...options,redirect:"error"}); }).then(function (res) {
         if (done) return;
         done = true;
         clearTimeout(timer);
@@ -125,20 +125,22 @@
     try {
       var st = JSON.parse((window.MilkVault || localStorage).getItem('milkcode_state_v2') || '{}');
       var list = (st.mcp && st.mcp.servers) || [];
-      return Array.isArray(list) ? list : [];
+      return (Array.isArray(list) ? list : []).concat(Array.isArray(st.mcp?.local) ? st.mcp.local : []);
     } catch (e) { return []; }
   }
-  function hasServers() { return readServers().filter(function (s) { return s && s.enabled !== false && s.url; }).length > 0; }
+  function hasServers() { return readServers().filter(function (s) { return s && s.enabled !== false && (s.url || s.command); }).length > 0; }
 
   /* JSON-RPC over HTTP. The webview origin is app.milkcode.local; a remote MCP server must allow CORS.
      The in-app host also proxies "/mcp-proxy?url=..." through C# HttpClient — used when direct CORS fails. */
   async function rpc(server, method, params, isNotify) {
+    if (server.command) return localRpc(server,method,params);
     var id = randId();
     var body = { jsonrpc: '2.0', method: method };
     if (params !== undefined) body.params = params || {};
     if (!isNotify) body.id = id;
     var url = server.url;
     var headers = { 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream' };
+    if (server.token) headers.Authorization = "Bearer " + server.token;
     var sid = state.sessions[server.name];
     if (sid) headers['Mcp-Session-Id'] = sid;
     if (server.headers && typeof server.headers === 'object') for (var k in server.headers) headers[k] = String(server.headers[k]);
@@ -183,19 +185,65 @@
   var nameMap = {};
   function sanitizeToolName(raw) { return raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64); }
 
+  function parseLocal(text) {
+    let map; try { map=JSON.parse(text || "{}"); } catch {throw Error("STDIO JSON 格式错误");}
+    if (!map || typeof map!=="object" || Array.isArray(map) || Object.keys(map).length>16) throw Error("STDIO 需要对象，最多 16 项");
+    return Object.entries(map).map(([name,s])=>{
+      if (!/^[a-zA-Z0-9_-]{1,64}$/.test(name) || name in Object.prototype || !s || typeof s.command!=="string" || !/^[a-z]:[\\/].+[.]exe$/i.test(s.command) || /["\r\n\0]/.test(s.command)) throw Error("STDIO 需要合法名称和 EXE 绝对路径");
+      if (Object.keys(s).some(k=>!["command","type","args","enabled","disabled"].includes(k)) || ![undefined,"stdio"].includes(s.type) || (s.args!==undefined && (!Array.isArray(s.args)||s.args.length>32||s.args.some(a=>typeof a!=="string"||/["\r\n\0]/.test(a))))) throw Error(name+"：不支持此 STDIO 参数或字段");
+      return {name,command:s.command,args:s.args||[],enabled:s.enabled===true && s.disabled!==true};
+    });
+  }
+  function localText(list) {return JSON.stringify(Object.fromEntries(list.map(s=>[s.name,{command:s.command,args:s.args,enabled:s.enabled===true}])),null,2);}
+  async function localRpc(server,method,params) {
+    const id=randId();
+    const r=await MC.host("mcp.stdio",{exe:server.command,argv:server.args,request:JSON.stringify({jsonrpc:"2.0",id,method,params})});
+    const reply=JSON.parse(r.response);
+    if(reply.id!==id || reply.jsonrpc!=="2.0" || reply.error || !reply.result) throw Error("STDIO 响应错误");
+    return reply.result;
+  }
+  function importHttp(text, lines) {
+    let config;
+    try { config = JSON.parse(text.replace(/^\uFEFF/, "")); } catch { throw Error("JSON 格式错误"); }
+    const map = config?.mcpServers;
+    if (!map || typeof map !== "object" || Array.isArray(map)) throw Error("需要 mcpServers 对象");
+    const names = Object.keys(map);
+    if (!names.length || names.length > 64) throw Error("一次导入 1–64 个服务");
+    const seen = new Set(lines.split(/\r?\n/).map(l=>l.split("|")[0].trim().toLowerCase()));
+    const rows = names.map(name => {
+      const s = map[name];
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(name) || name in Object.prototype || seen.has(name.toLowerCase())) throw Error("服务名无效或重复");
+      seen.add(name.toLowerCase());
+      if (!s || typeof s.url !== "string" || ![undefined,"http","streamable-http"].includes(s.type) || Object.keys(s).some(k=>!["url","type","headers","token","enabled","disabled"].includes(k))) throw Error(name+"：当前导入支持 HTTP 服务，包含不支持的字段");
+      let u; try { u = new URL(s.url); } catch { throw Error(name+"：地址无效"); }
+      if (!/^https?:$/.test(u.protocol) || u.username || u.password || /[|\s#]/.test(s.url)) throw Error(name+"：地址必须是无内嵌凭据的 HTTP(S) URL");
+      let token = s.token ?? "";
+      if (s.headers !== undefined) {
+        const keys = Object.keys(s.headers || {});
+        if (keys.length !== 1 || keys[0].toLowerCase() !== "authorization" || token || typeof s.headers[keys[0]] !== "string" || !/^Bearer /i.test(s.headers[keys[0]])) throw Error(name+"：仅支持 Authorization Bearer 请求头");
+        token = s.headers[keys[0]].slice(7);
+      }
+      if (typeof token !== "string" || token === "off" || /[|\s]/.test(token) || (s.headers && !token)) throw Error(name+"：令牌格式无效");
+      return name + "|" + u.href + "|" + token + "|off";
+    });
+    return [lines.trim(),...rows].filter(Boolean).join("\n");
+  }
+
   var MCmcp = {
+    importHttp, parseLocal, localText,
     hasServers: hasServers,
 
     /* initialize + list tools for every enabled server; returns OpenAI tool schema array */
     refresh: async function () {
-      var servers = readServers().filter(function (s) { return s && s.enabled !== false && s.url; });
+      var servers = readServers().filter(function (s) { return s && s.enabled !== false && (s.url || s.command); });
       var out = [];
       state.tools = [];
+      state.sessions = Object.create(null);
       nameMap = {};
       for (var i = 0; i < servers.length; i++) {
         var srv = servers[i];
         try {
-          await initServer(srv);
+          if (!srv.command) await initServer(srv);
           var r = await rpc(srv, 'tools/list', {});
           var tools = (r && r.tools) || [];
           for (var j = 0; j < tools.length; j++) {
@@ -242,11 +290,12 @@
       }
     },
 
+    probeLocal: server=>localRpc(server,"tools/list",{}),
     /* quick probe for the settings UI */
-    probe: async function (url) {
+    probe: async function (url, timeout, token) {
       try {
         var timeoutMs = timeoutOf(arguments[1], PROBE_TIMEOUT_MS);
-        var res = await post(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 'probe', method: 'initialize', params: { protocolVersion: PROTO, capabilities: {}, clientInfo: { name: 'MilkCode-Desktop', version: '1.0.0' } } }) }, timeoutMs, 'MCP_PROBE');
+        var res = await post(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', ...(token ? {Authorization:'Bearer '+token} : {}) }, body: JSON.stringify({ jsonrpc: '2.0', id: 'probe', method: 'initialize', params: { protocolVersion: PROTO, capabilities: {}, clientInfo: { name: 'MilkCode-Desktop', version: '1.0.0' } } }) }, timeoutMs, 'MCP_PROBE');
         var ct = (res.headers && res.headers.get ? res.headers.get('content-type') : '') || '';
         var text = await readBody(res, timeoutMs, 'MCP_PROBE');
         var payload = findResponse(rpcMessages(text, ct), 'probe');

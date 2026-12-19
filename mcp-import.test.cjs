@@ -1,0 +1,10 @@
+const assert=require("node:assert/strict");
+global.window=global;global.MC={};require("./ui/mcp.js");
+const parse=MC.mcp.importHttp, url="https://example.invalid/mcp";
+const config=demo=>JSON.stringify({mcpServers:{demo}});
+assert.equal(parse(config({url,headers:{Authorization:"Bearer fixture"}}),""),"demo|"+url+"|fixture|off");
+for(const bad of [{url:"file:///demo"},{url,token:"x|y"},{url,headers:{other:"x"}},{url,command:"x"}])assert.throws(()=>parse(config(bad),""));
+assert.throws(()=>parse(config({url}),"DEMO|"+url));
+global.localStorage={getItem:()=>JSON.stringify({mcp:{servers:[{name:"demo",url,token:"fixture"}]}})};
+const calls=[];global.fetch=async(u,opts)=>{const b=JSON.parse(opts.body);calls.push([b.method,opts.headers.Authorization,opts.redirect]);return {ok:true,status:200,headers:{get:()=>null},text:async()=>JSON.stringify({jsonrpc:"2.0",id:b.id,result:{tools:[]}})}};
+(async()=>{assert.ok((await MC.mcp.probe(url,500,"fixture")).ok);await MC.mcp.refresh();assert.equal(calls.length,4);assert.ok(calls.every(([,a,r])=>a==="Bearer fixture"&&r==="error"));console.log("PASS JSON import, duplicate, invalid fields and authenticated MCP discovery")})();

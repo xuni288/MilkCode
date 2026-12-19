@@ -13,10 +13,10 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 
 [assembly: AssemblyTitle("MilkCode Desktop")]
-[assembly: AssemblyDescription("MilkCode Desktop 1.1.0 - OpenAI-compatible AI chat and local agent workbench")]
-[assembly: AssemblyInformationalVersion("1.1.0")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyDescription("MilkCode Desktop 1.2.0 - OpenAI-compatible AI chat and local agent workbench")]
+[assembly: AssemblyInformationalVersion("1.2.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
 
 static class Program
 {
@@ -42,7 +42,7 @@ public partial class MainForm : Form
     private readonly object procsLock = new object();
 
 
-    private string WorkspaceDir { get { return Path.Combine(ConfigDir, "workspace"); } }
+    private string DefaultWorkspace { get { return Path.Combine(ConfigDir, "workspace"); } }
 
     public MainForm()
     {
@@ -62,7 +62,7 @@ public partial class MainForm : Form
         http = new HttpClient(httpHandler);
         http.Timeout = Timeout.InfiniteTimeSpan;
         Load += OnLoad;
-        FormClosed += (s, e) => { try { if (currentCts != null) currentCts.Cancel(); } catch { } };
+        FormClosed += (s, e) => { StopTerminals(); lock(procsLock) foreach(var p in procs.Values) try{p.Kill();}catch{} try { if (currentCts != null) currentCts.Cancel(); } catch { } };
     }
 
     private void Log(string s)
@@ -82,7 +82,7 @@ public partial class MainForm : Form
             web.CoreWebView2.Settings.AreDefaultContextMenusEnabled = true;
             Directory.CreateDirectory(WorkspaceDir);
             var core = web.CoreWebView2;
-            core.NavigationStarting += (o,a) => { if(a.Uri != "https://app.milkcode.local/ui.html") a.Cancel=true; };
+            core.NavigationStarting += (o,a) => { if(a.Uri != "https://app.milkcode.local/ui.html") a.Cancel=true; else StopTerminals(); };
             core.NewWindowRequested += (o,a) => { a.Handled=true; };
             core.AddHostObjectToScript("milkStore",new MilkStore(ConfigDir));
             web.CoreWebView2.WebMessageReceived += OnWebMessage;
@@ -138,12 +138,16 @@ public partial class MainForm : Form
                 if (c != null) { try { c.Cancel(); } catch { } }
                 return;
             }
+            if (cmd == "fs.create" || cmd == "fs.mkdir" || cmd == "fs.save" || cmd == "fs.rename" || cmd == "fs.remove") { ManageFile(raw,cmd); return; }
             if (cmd == "fs.read" || cmd == "fs.write" || cmd == "fs.list" || cmd == "fs.delete")
             {
                 HandleFs(raw, cmd);
                 return;
             }
-            if (cmd == "sh.run") { HandleSh(raw); return; }
+            if (cmd == "mcp.stdio") { await RunMcp(raw); return; }
+            if (cmd == "workspace.pick" || cmd == "workspace.reset") { ChangeWorkspace(JsonEx.GetInt(raw,"id"),cmd == "workspace.reset"); return; }
+            if (cmd == "term.send" || cmd == "term.stop") { await HandleTerminal(raw,cmd=="term.stop"); return; }
+            if (cmd == "sh.run") { await HandleSh(raw); return; }
             if (cmd == "sh.kill")
             {
                 string kid = JsonEx.GetString(raw, "id");
@@ -166,7 +170,12 @@ public partial class MainForm : Form
                 {
                     string p0 = ResolvePath(JsonEx.GetString(raw,"path"));
                     Approve(cmd+"\n"+p0);
-                    byte[] b = File.ReadAllBytes(p0);
+                    p0 = ResolvePath(p0);
+                    byte[] b;
+                    using (var imageStream = File.OpenRead(p0)) {
+                        if (imageStream.Length > 4194304) throw new IOException("图片预览上限 4 MiB");
+                        using (var reader = new BinaryReader(imageStream)) b = reader.ReadBytes((int)imageStream.Length);
+                    }
                     string mime = p0.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? "image/png" : (p0.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) || p0.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase)) ? "image/jpeg" : (p0.EndsWith(".webp", StringComparison.OrdinalIgnoreCase) ? "image/webp" : (p0.EndsWith(".gif", StringComparison.OrdinalIgnoreCase) ? "image/gif" : "application/octet-stream"));
                     Reply("{\"type\":\"hostResult\",\"id\":" + id0 + ",\"mime\":" + JsonEx.Quote(mime) + ",\"size\":" + b.Length + ",\"data\":" + JsonEx.Quote(Convert.ToBase64String(b)) + "}");
                 }
@@ -245,6 +254,80 @@ public partial class MainForm : Form
     }
 
     /* Host filesystem helper for the agent tool layer. Relative paths resolve inside the workspace. */
+    private string selectedWorkspace;
+    private string WorkspaceDir { get { return selectedWorkspace ?? DefaultWorkspace; } }
+    private void SelectWorkspace(string folder)
+    {
+        string full = Path.GetFullPath(folder);
+        var dir = new DirectoryInfo(full);
+        if (!dir.Exists || dir.Parent == null || full.StartsWith(@"\\") || new DriveInfo(dir.Root.FullName).DriveType != DriveType.Fixed)
+            throw new IOException("请选择本地固定磁盘上的非根目录");
+        for (var at = dir; at != null; at = at.Parent)
+            if ((at.Attributes & FileAttributes.ReparsePoint) != 0) throw new IOException("不支持链接目录");
+        selectedWorkspace = dir.FullName;
+    }
+    private static string ArgMcp(string s) {
+        if (s.IndexOfAny(new[]{(char)0,(char)10,(char)13,(char)34}) >= 0) throw new IOException("参数不支持引号和换行");
+        return "\"" + s + new string((char)92,s.Length - s.TrimEnd((char)92).Length) + "\"";
+    }
+    private static string McpLine(StreamReader output, string wanted) {
+        var line = new StringBuilder();
+        for (int n=0;n<1048576;n++) {
+            int c=output.Read(); if(c<0) throw new IOException("MCP 服务提前退出");
+            if(c!=10){line.Append((char)c); continue;}
+            string value=line.ToString(); line.Clear();
+            if(JsonEx.GetString(value,"id")==wanted) return value;
+        }
+        throw new IOException("MCP 响应超过限制");
+    }
+    private async Task RunMcp(string raw) {
+        int id=JsonEx.GetInt(raw,"id");
+        try {
+            string exe=JsonEx.GetString(raw,"exe"), args=JsonEx.RawValue(raw,"argv"), request=JsonEx.GetString(raw,"request");
+            if(!Regex.IsMatch(exe,@"^[A-Za-z]:[\\/]") || !exe.EndsWith(".exe",StringComparison.OrdinalIgnoreCase) || !File.Exists(exe)) throw new IOException("需要本地 EXE 绝对路径");
+            exe=Path.GetFullPath(exe);
+            string method=JsonEx.GetString(request,"method");
+            if((method!="tools/list" && method!="tools/call") || request.Length>65536 || request.Contains("\n") || request.Contains("\r")) throw new IOException("无效 MCP 请求");
+            int count=JsonEx.ArrayLength(args); if(count>32) throw new IOException("参数过多");
+            var launch=new List<string>();
+            for(int i=0;i<count;i++){string v=JsonEx.ArrayItem(args,i); int pos=0; if(!v.StartsWith("\"")) throw new IOException("无效参数"); launch.Add(ArgMcp(JsonEx.ReadString(v,ref pos)));}
+            var info = new ProcessStartInfo(exe,string.Join(" ",launch)){WorkingDirectory=WorkspaceDir,UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8};
+            Approve("MCP STDIO 本地进程，具有当前用户权限："+method+"\n"+exe+"\n"+info.Arguments+"\n"+WorkspaceDir);
+            using(var p=new Process{StartInfo=info}) {
+                string key="mcp-"+id; lock(procsLock){if(procs.Count>=8) throw new IOException("进程繁忙"); procs.Add(key,p);}
+                try {
+                    p.Start(); p.ErrorDataReceived+=(s,e)=>{}; p.BeginErrorReadLine();
+                    var job=Task.Run(()=>{
+                        var input=new StreamWriter(p.StandardInput.BaseStream,new UTF8Encoding(false)){AutoFlush=true,NewLine="\n"};
+                        input.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":\"init\",\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"MilkCode\",\"version\":\"1.2.0\"}}}");
+                        string init=McpLine(p.StandardOutput,"init");
+                        if(String.IsNullOrEmpty(JsonEx.RawValue(init,"result"))) throw new IOException("MCP 初始化失败");
+                        input.WriteLine("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}");
+                        input.WriteLine(request); return McpLine(p.StandardOutput,JsonEx.GetString(request,"id"));
+                    });
+                    if(await Task.WhenAny(job,Task.Delay(20000))!=job){var observed=job.ContinueWith(t=>{var fault=t.Exception;},TaskContinuationOptions.OnlyOnFaulted); throw new TimeoutException("MCP STDIO 超时");}
+                    Reply("{\"type\":\"hostResult\",\"id\":"+id+",\"response\":"+JsonEx.Quote(await job)+"}");
+                } finally {
+                    try { p.StandardInput.Close(); if(!p.WaitForExit(150)) p.Kill(); } catch { try{p.Kill();}catch{} }
+                    lock(procsLock) procs.Remove(key);
+                }
+            }
+        } catch(Exception e){Reply("{\"type\":\"hostError\",\"id\":"+id+",\"message\":"+JsonEx.Quote(e.Message)+"}");}
+    }
+    private void ChangeWorkspace(int id, bool reset)
+    {
+        try {
+            lock (procsLock) if (terminals.Count != 0 || procs.Count != 0) throw new IOException("请先结束正在运行的命令");
+            if (reset) SelectWorkspace(DefaultWorkspace);
+            else using (var dialog = new FolderBrowserDialog { Description = "选择本窗口的工作区（重启后恢复默认目录）", SelectedPath = WorkspaceDir }) {
+                if (dialog.ShowDialog(this) != DialogResult.OK) throw new OperationCanceledException("已取消选择");
+                SelectWorkspace(dialog.SelectedPath);
+            }
+            Reply("{\"type\":\"hostResult\",\"id\":"+id+",\"workspace\":"+JsonEx.Quote(WorkspaceDir)+"}");
+        } catch (Exception e) {
+            Reply("{\"type\":\"hostError\",\"id\":"+id+",\"message\":"+JsonEx.Quote(e.Message)+"}");
+        }
+    }
     private string ResolvePath(string p)
     {
         if (string.IsNullOrWhiteSpace(p)) p = ".";
@@ -252,6 +335,46 @@ public partial class MainForm : Form
         return InRoot(WorkspaceDir,p);
     }
 
+    static void ManageEntry(string cmd,string path,string dest,string raw) {
+        if(cmd=="fs.create") { using(File.Open(path,FileMode.CreateNew,FileAccess.Write)){} }
+        else if(cmd=="fs.mkdir") { if(Directory.Exists(path)) throw new IOException("目录已存在"); Directory.CreateDirectory(path); }
+        else if(cmd=="fs.rename") { if(Directory.Exists(path)) Directory.Move(path,dest); else File.Move(path,dest); }
+        else if(cmd=="fs.remove") { if(Directory.Exists(path)) Directory.Delete(path,false); else File.Delete(path); }
+        else if(cmd=="fs.save") {
+            var utf=new UTF8Encoding(false,true); string text=JsonEx.GetString(raw,"content");
+            if(text.IndexOf((char)0)>=0 || utf.GetByteCount(text)>65536) throw new IOException("仅支持 64 KiB 以内 UTF-8 文本");
+            string tmp=Path.Combine(Path.GetDirectoryName(path),Path.GetRandomFileName());
+            var stream=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write);
+            try {
+                using(stream) {
+                    var bytes=utf.GetBytes(text); stream.Write(bytes,0,bytes.Length); stream.Flush(true);
+                }
+                using(var current=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete)) {
+                    if(current.Length>65536) throw new IOException("原文件过大");
+                    using(var reader=new BinaryReader(current)) {
+                        string before=utf.GetString(reader.ReadBytes((int)current.Length));
+                        if(before.IndexOf((char)0)>=0 || before!=JsonEx.GetString(raw,"original")) throw new IOException("文件已变化，请重新加载");
+                        File.Replace(tmp,path,null);
+                    }
+                }
+            } finally { if(File.Exists(tmp)) File.Delete(tmp); }
+        } else throw new IOException("未知文件操作");
+    }
+    void ManageFile(string raw,string cmd) {
+        int id=JsonEx.GetInt(raw,"id");
+        try {
+            string path=ResolvePath(JsonEx.GetString(raw,"path")),dest=null;
+            if(String.Equals(path,ResolvePath("."),StringComparison.OrdinalIgnoreCase))throw new IOException("不能修改工作区根目录");
+            if(cmd=="fs.rename"){
+                string name=JsonEx.GetString(raw,"newName");
+                if(String.IsNullOrWhiteSpace(name)||name.IndexOfAny(Path.GetInvalidFileNameChars())>=0||name.TrimEnd((char)32,(char)46)!=name)throw new IOException("名称无效");
+                dest=ResolvePath(Path.Combine(Path.GetDirectoryName(path),name));
+            }
+            Approve(cmd+"\n"+path+(dest==null?"":"\n→ "+dest)+(cmd=="fs.remove"?"\n永久删除，不经过回收站":""));
+            ManageEntry(cmd,ResolvePath(path),dest==null?null:ResolvePath(dest),raw);
+            Reply("{\"type\":\"hostResult\",\"id\":"+id+"}");
+        } catch(Exception ex) { Reply("{\"type\":\"hostError\",\"id\":"+id+",\"message\":"+JsonEx.Quote(ex.Message)+"}"); }
+    }
     private void HandleFs(string raw, string cmd)
     {
         int id = JsonEx.GetInt(raw, "id");
@@ -322,8 +445,85 @@ public partial class MainForm : Form
         }
     }
 
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError=true)]
+    static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateJobObject(IntPtr attributes, string name);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError=true)]
+    static extern bool SetInformationJobObject(Microsoft.Win32.SafeHandles.SafeFileHandle job,int kind,byte[] info,int size);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError=true)]
+    static extern bool AssignProcessToJobObject(Microsoft.Win32.SafeHandles.SafeFileHandle job,IntPtr process);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern uint GetOEMCP();
+    sealed class Terminal : IDisposable {
+        public readonly Process Shell = new Process();
+        readonly Microsoft.Win32.SafeHandles.SafeFileHandle job = CreateJobObject(IntPtr.Zero,null);
+        public void Start(string cwd) {
+            // x64 JOBOBJECT_EXTENDED_LIMIT_INFORMATION: KILL_ON_JOB_CLOSE.
+            byte[] limits = new byte[144]; limits[17] = 0x20;
+            if(IntPtr.Size!=8 || job.IsInvalid || !SetInformationJobObject(job,9,limits,limits.Length)) throw new IOException("无法建立终端进程组");
+            var oem = Encoding.GetEncoding((int)GetOEMCP(),EncoderFallback.ExceptionFallback,DecoderFallback.ReplacementFallback);
+            Shell.StartInfo = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"cmd.exe"),"/d /q") {
+                WorkingDirectory=cwd, UseShellExecute=false, CreateNoWindow=true, RedirectStandardInput=true, RedirectStandardOutput=true, RedirectStandardError=true, StandardOutputEncoding=oem, StandardErrorEncoding=oem };
+            Shell.Start();
+            if(!AssignProcessToJobObject(job,Shell.Handle)) { Shell.Kill(); throw new IOException("终端进程组绑定失败"); }
+        }
+        public void Dispose() { job.Dispose(); Shell.Dispose(); }
+    }
+    readonly Dictionary<int,Terminal> terminals = new Dictionary<int,Terminal>();
+    void StopTerminals() { foreach(var t in terminals.Values) t.Dispose(); terminals.Clear(); }
+    async Task PipeTerminal(int key,Terminal t,StreamReader stream) {
+        char[] buf = new char[4096]; int count;
+        while((count=await stream.ReadAsync(buf,0,buf.Length))>0) {
+            Terminal live; if(!terminals.TryGetValue(key,out live)||live!=t) return;
+            Reply("{\"type\":\"termData\",\"key\":"+key+",\"text\":"+JsonEx.Quote(new string(buf,0,count))+"}");
+            await Task.Delay(15);
+        }
+    }
+    async void WatchTerminal(int key,Terminal t) {
+        try { await Task.WhenAll(PipeTerminal(key,t,t.Shell.StandardOutput),PipeTerminal(key,t,t.Shell.StandardError)); }
+        catch(Exception ex) { Log("terminal: "+ex.GetType().Name); }
+        Terminal live; if(!terminals.TryGetValue(key,out live)||live!=t) return;
+        terminals.Remove(key); t.Dispose(); Reply("{\"type\":\"termExit\",\"key\":"+key+"}");
+    }
+    async Task HandleTerminal(string raw,bool stop) {
+        int id=JsonEx.GetInt(raw,"id"), key=JsonEx.GetInt(raw,"key"); Terminal t;
+        terminals.TryGetValue(key,out t);
+        try {
+            if(stop) { if(t!=null){ terminals.Remove(key); t.Dispose(); } }
+            else {
+                string line=JsonEx.GetString(raw,"line")??"";
+                if(key<=0 || line.Length>500 || Regex.IsMatch(line,@"[\p{Cc}\p{Cf}]")) throw new IOException("请输入单行命令（最多 500 字符）");
+                string cwd=t==null?ResolvePath(JsonEx.GetString(raw,"cwd")):"延续当前 Shell 目录";
+                Approve("交互终端 #"+key+"，当前用户权限，不受工作区限制。输入：\n"+line+"\n"+cwd);
+                if(t==null) {
+                    if(terminals.Count>=8) throw new IOException("最多 8 个终端");
+                    t=new Terminal(); try { t.Start(ResolvePath(cwd)); } catch { t.Dispose(); throw; }
+                    terminals.Add(key,t); WatchTerminal(key,t);
+                }
+                try {
+                    byte[] bytes=t.Shell.StartInfo.StandardOutputEncoding.GetBytes(line+"\r\n");
+                    await t.Shell.StandardInput.BaseStream.WriteAsync(bytes,0,bytes.Length);
+                    await t.Shell.StandardInput.BaseStream.FlushAsync();
+                } catch {
+                    Terminal live; if(terminals.TryGetValue(key,out live) && live==t){ terminals.Remove(key); t.Dispose(); Reply("{\"type\":\"termExit\",\"key\":"+key+"}"); }
+                    throw;
+                }
+            }
+            Reply("{\"type\":\"hostResult\",\"id\":"+id+"}");
+        } catch(Exception ex) { Reply("{\"type\":\"hostError\",\"id\":"+id+",\"message\":"+JsonEx.Quote(ex.Message)+"}"); }
+    }
     /* Shell: runs a real Windows process under cmd.exe with output capture, timeout and kill. */
-    private void HandleSh(string raw)
+    private static async Task CaptureOutput(StreamReader reader, StringBuilder buffer)
+    {
+        char[] block = new char[4096];
+        int n;
+        while ((n = await reader.ReadAsync(block, 0, block.Length).ConfigureAwait(false)) > 0) {
+            lock (buffer) {
+                int left = 131072 - buffer.Length;
+                if (left > 0) buffer.Append(block, 0, Math.Min(n, left));
+                if (left >= 0 && n > left) buffer.Append("\n[输出已截断]");
+            }
+        }
+    }
+    private async Task HandleSh(string raw)
     {
         int id = JsonEx.GetInt(raw, "id");
         string command = JsonEx.GetString(raw, "command");
@@ -347,30 +547,32 @@ public partial class MainForm : Form
             psi.StandardOutputEncoding = Encoding.UTF8;
             psi.StandardErrorEncoding = Encoding.UTF8;
             psi.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
-            Process p = new Process { StartInfo = psi };
-            int pid = id;
-            lock (procsLock) procs[pid.ToString()] = p;
-            StringBuilder so = new StringBuilder(), se = new StringBuilder();
-            p.OutputDataReceived += (s, a) => { if (a.Data != null) { lock (so) so.AppendLine(a.Data); } };
-            p.ErrorDataReceived += (s, a) => { if (a.Data != null) { lock (se) se.AppendLine(a.Data); } };
-            p.Start();
-            p.BeginOutputReadLine();
-            p.BeginErrorReadLine();
-            bool exited = p.WaitForExit(timeout * 1000);
-            if (!exited)
-            {
-                try { p.Kill(); } catch { }
-                p.WaitForExit(2000);
+            using (var p = new Process { StartInfo = psi }) {
+                string key = id.ToString();
+                lock (procsLock) {
+                    if (procs.Count >= 8 || procs.ContainsKey(key)) throw new IOException("终端繁忙或请求重复");
+                    procs.Add(key,p);
+                }
+                try {
+                    var so = new StringBuilder(); var se = new StringBuilder();
+                    p.Start();
+                    p.StandardInput.Close();
+                    var drain = Task.WhenAll(CaptureOutput(p.StandardOutput,so),CaptureOutput(p.StandardError,se));
+                    bool exited = await Task.Run(() => p.WaitForExit(timeout * 1000));
+                    if (!exited) { try { p.Kill(); } catch (InvalidOperationException) {} }
+                    bool drained = await Task.WhenAny(drain,Task.Delay(1500)) == drain;
+                    if (drained) await drain;
+                    else {
+                        var observe = drain.ContinueWith(t => { var failure = t.Exception; },TaskContinuationOptions.OnlyOnFaulted);
+                        lock (se) se.Append("\n[输出读取超时]");
+                    }
+                    int code = exited ? p.ExitCode : -1;
+                    string outText, errText;
+                    lock (so) outText = so.ToString();
+                    lock (se) errText = se.ToString();
+                    Reply("{\"type\":\"hostResult\",\"id\":" + id + ",\"exit_code\":" + code + ",\"timed_out\":" + (exited ? "false" : "true") + ",\"stdout\":" + JsonEx.Quote(outText) + ",\"stderr\":" + JsonEx.Quote(errText) + "}");
+                } finally { lock (procsLock) procs.Remove(key); }
             }
-            p.WaitForExit(500);
-            int code = exited ? p.ExitCode : -1;
-            string outText, errText;
-            lock (so) outText = so.ToString();
-            lock (se) errText = se.ToString();
-            lock (procsLock) procs.Remove(pid.ToString());
-            p.Dispose();
-            string body = "{\"type\":\"hostResult\",\"id\":" + id + ",\"exit_code\":" + code + ",\"timed_out\":" + (exited ? "false" : "true") + ",\"stdout\":" + JsonEx.Quote(outText) + ",\"stderr\":" + JsonEx.Quote(errText) + "}";
-            Reply(body);
         }
         catch (Exception ex)
         {

@@ -48,7 +48,7 @@
       <div class="composer">
         <div class="composer-toolbar">
           <label class="secondary small">＋ 图片<input id="picture" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden></label><div id="thumbs"></div><button id="clearPictures" class="ghost small" hidden>移除图片</button>
-          <span id="modeHint" class="hint"></span>
+          <button id="toggleBench" class="secondary small" aria-controls="workbench">工作台</button><span id="modeHint" class="hint"></span>
           <span class="spacer"></span>
           <label class="chk"><input type="checkbox" id="streamChk"> 流式输出</label>
           <button id="stopBtn" class="secondary small" style="display:none">停止</button>
@@ -60,6 +60,25 @@
         </div>
       </div>
     </div>
+    <aside id="workbench" hidden><button class="ghost small" style="float:right" onclick="document.getElementById('toggleBench').click()">收起</button><h2>任务中心</h2><button id="pauseRun" class="secondary small" hidden>暂停任务</button><details id="approvalCenter"><summary>操作审批中心</summary>
+<small>文件与命令由系统弹窗确认。MCP 工具逐次审批，参数仅在本次确认时显示。</small>
+<div id="approvalPrompt" hidden><pre id="reviewArgs"></pre><button id="denyOnce">拒绝</button> <button id="allowOnce">仅允许本次</button></div>
+<pre id="auditLog" role="log">本次启动暂无记录</pre></details>
+<details id="filesPanel"><summary>工作区文件</summary>
+<div id="workspaceRoot"></div><button id="pickWorkspace" class="secondary small">切换目录</button> <button id="resetWorkspace" class="ghost small">恢复默认</button><p>仅当前窗口生效，重启后恢复默认目录。</p>
+<button class="secondary small" id="fileRefresh">加载目录</button> <button id="fileUp" class="ghost small" disabled>上一级</button>
+<button class="ghost small" id="newFile">新建文件</button> <button class="ghost small" id="newFolder">新建文件夹</button>
+<dialog id="fileDialog" aria-labelledby="fileTitle"><h3 id="fileTitle"></h3><textarea id="fileValue" aria-label="名称或文本" spellcheck="false"></textarea><p id="fileError" role="alert"></p><button id="fileCancel">取消</button> <button class="secondary" id="fileAccept">确认</button></dialog>
+<div id="filePath"></div><div id="fileStatus" role="status"></div><div id="fileEntries"></div>
+<button id="filePrev" hidden>上一页</button><button id="fileNext" hidden>下一页</button>
+<button id="closePreview" hidden>关闭预览</button><pre id="filePreview" hidden></pre></details><details id="termPanel"><summary>终端会话</summary>
+<select id="termTabs" aria-label="终端会话"><option value="1">终端 1</option></select>
+<button class="secondary small" id="termNew">新建</button> <button class="ghost small" id="termClose">关闭</button>
+<p>独立 CMD 会话 · 每行需审批，命令不受工作区限制。中断将结束整个会话和子进程。</p>
+<input id="termDir" aria-label="终端目录" value="."><pre role="log" id="termLog"></pre>
+<form id="termForm"><input id="termInput" aria-label="终端命令" placeholder="输入命令后回车" autocomplete="off" maxlength="500"><button class="secondary small" id="termRun">执行</button></form>
+<button class="ghost small" id="termStop">中断会话</button> <button class="ghost small" id="termClear">清空输出</button></details>
+<div id="runList"></div></aside>
   </section>
 
   <!-- tab: breaker -->
@@ -114,6 +133,7 @@
     <aside class="side skills-side">
       <div class="skill-side-head">
         <input id="skillSearch" aria-label="搜索技能" placeholder="搜索技能（名称 / 路径 / 描述）">
+        <label class="secondary small">导入本地技能（.md）<input type="file" id="docImport" hidden accept=".md"></label>
         <div id="skillStat" class="skill-stat"></div>
       </div>
       <div id="skillCats" class="cat-list"></div>
@@ -122,6 +142,7 @@
       <div class="skill-head">
         <div id="skillMeta" class="skill-meta">从左侧选择一个分类或技能查看正文</div>
         <div class="skill-tools">
+          <button id="docToggle" class="secondary small" hidden>启用</button><button id="docRemove" class="ghost small" hidden>删除</button>
           <button id="skillAppend" class="primary small">追加到系统提示词</button>
           <button id="skillCopy" class="secondary small">复制正文</button>
           <button id="skillPath" class="secondary small">复制 APK 内路径</button>
@@ -183,8 +204,10 @@
       </div>
       <div id="themeHint" class="desc"></div>
       <label for="mcpServers">MCP 服务器（每行一个：名称|URL|可选 Bearer）</label>
+      <label for="mcpLocal">STDIO 服务对象（command 填 EXE 绝对路径，args 为字符串数组，enabled 为 true 时启用）</label><textarea id="mcpLocal" rows="4" spellcheck="false"></textarea>
       <textarea id="mcpServers" rows="3" placeholder="files|http://127.0.0.1:8765/mcp|&#10;notes|http://127.0.0.1:8766/mcp|token123"></textarea>
       <div class="row">
+        <label class="secondary small">导入 MCP JSON<input hidden id="mcpImport" type="file" accept=".json,application/json"></label>
         <button id="mcpProbe" class="secondary small">探测</button>
         <span id="mcpStatus" role="status" class="desc"></span>
       </div>
@@ -259,6 +282,7 @@
 <script src="mcp.js"></script>
 <script src="data_versions.js"></script>
 <script src="data_pages.js"></script>
+<script src="workbench.js"></script>
 <script src="app.js"></script>
 <script src="infinite-gen-n.js"></script>
 </body>

@@ -138,7 +138,7 @@
         }
         /* ---- skills ---- */
         case 'skills_list': {
-          var list = (window.__MILK_SKILLS__ || []).filter(function (s) { return s.kind === 'doc'; }).map(function (s) {
+          var list = (typeof allSkills === 'function' ? allSkills() : window.__MILK_SKILLS__ || []).filter(function (s) { return s.kind === 'doc' && (typeof skillEnabled !== 'function' || skillEnabled(s.rel)); }).map(function (s) {
             return { id: s.id, name: s.name, category: s.cat, description: (s.desc || '').slice(0, 140), path: '/root/skills/' + s.id };
           });
           var q = str(args.query || '').toLowerCase();
@@ -147,10 +147,10 @@
         }
         case 'skills_read': {
           var sid = str(args.skillId || '');
-          var pages = window.__MILK_PAGES__ || {};
+          var pages = typeof allPages === 'function' ? allPages() : window.__MILK_PAGES__ || {};
           var norm = sid.replace(/^\/+|\/+$/g, '').replace(/\.md$/i, '').replace(/^root\/skills\//, '');
           var key = norm.endsWith('/SKILL') ? norm + '.md' : (norm + '/SKILL.md');
-          var txt = pages[key];
+          var txt = typeof skillEnabled === 'function' && !skillEnabled(key) ? null : pages[key];
           if (txt == null) return { ok: false, output: 'SKILL_NOT_FOUND: ' + sid };
           var max = int(args.maxChars, 16000, 512, 64000);
           return { ok: true, output: 'skill=' + norm + ' path=' + key + ' chars=' + txt.length + '\n\n' + trunc(txt, max) };
@@ -160,7 +160,7 @@
           var rel = str(args.relativePath || '').replace(/\\/g, '/').replace(/^\/+/, '');
           if (!rel || rel.indexOf('..') >= 0) return { ok: false, output: 'INVALID_PATH' };
           var key2 = sid2 + '/' + rel;
-          var txt2 = (window.__MILK_PAGES__ || {})[key2];
+          var txt2 = typeof skillEnabled === 'function' && !skillEnabled(key2) ? null : (window.__MILK_PAGES__ || {})[key2];
           if (txt2 == null) return { ok: false, output: 'RESOURCE_NOT_FOUND: ' + key2 };
           var max2 = int(args.maxChars, 16000, 512, 64000);
           return { ok: true, output: trunc(txt2, max2) };
@@ -507,6 +507,7 @@
     chat.agentStats = chat.agentStats || { toolCalls: 0, prompts: 0 };
     var stateRef = null;
     while (round < maxRounds) {
+      if (opts.checkpoint) await opts.checkpoint();
       if (abort()) return { aborted: true, messages: messages, rounds: round, toolCount: toolCount };
       round++;
       chat.agentStats.prompts++;
@@ -530,6 +531,7 @@
       onEvent({ type: 'assistant_tool_calls', round: round, tool_calls: tcalls, text: resp.text || '' });
       var frames=[];
       for (var i = 0; i < tcalls.length; i++) {
+        if (opts.checkpoint) await opts.checkpoint();
         if (abort()) return { aborted: true, messages: messages, rounds: round, toolCount: toolCount };
         var tc = tcalls[i];
         var args = {};
@@ -537,7 +539,9 @@
         onEvent({ type: 'tool_start', round: round, id: tc.id, name: tc.function.name, args: args });
         var res;
         if (args && args.__parse_error) res = { ok: false, output: 'INVALID_JSON: 参数不是合法 JSON — ' + args.__parse_error };
-        else res = await MC.executeTool(tc.function.name, args, {
+        else if (tc.function.name.startsWith("mcp__") && (!window.Workbench || !await window.Workbench.review(tc.function.name,args) || abort())) {
+          res = {ok:false,output:"未批准 MCP 调用"};
+        } else res = await MC.executeTool(tc.function.name, args, {
           chat: chat, httpGet: opts.httpGet, onAsk: opts.onAsk, getState: opts.getState, searchUrl: opts.searchUrl, page: opts.page, browser: opts.browser || null
         });
         if (opts.page && res && res.ok === true && tc.function.name === 'browser_use') { /* page ref lives in ctx.page */ }

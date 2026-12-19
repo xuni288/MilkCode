@@ -110,3 +110,17 @@ body :is(button,select,input,textarea):focus-visible { outline:2px solid var(--a
 #tab-chat .side #chatSearch { width:100%; min-width:0 }
 label:has(#picture),label:has(#importData) { cursor:pointer; color:var(--accent); padding:6px }
 @media(max-width:760px){#tab-chat .side #chatSearch{grid-column:2;grid-row:1} #tab-chat #chats{grid-row:2} }
+
+#workbench{flex:0 0 272px;min-width:0;padding:16px;overflow:auto;background:var(--bg-shell);border-left:1px solid var(--line);overflow-wrap:anywhere}
+#workbench h2{font-size:16px;margin:0 0 12px}#runList{font-size:13px;line-height:1.65;color:var(--text-2)}
+#runList details{border-bottom:1px solid var(--line);padding:12px 0}#runList summary{cursor:pointer;color:var(--text)}
+#runList small{display:block;color:var(--text-3);margin:6px 0}#pauseRun{margin-bottom:8px}
+@media(max-width:1099px){#workbench{position:absolute;right:0;top:0;bottom:0;width:min(300px,90vw);z-index:5;box-shadow:0 4px 20px #0004}#tab-chat{position:relative}}
+#approvalCenter{font-size:13px;padding:8px 0}#approvalCenter summary{cursor:pointer}#approvalCenter pre{white-space:pre-wrap;max-height:25vh;overflow:auto;overflow-wrap:anywhere}#reviewArgs{user-select:text}
+#filesPanel{padding:10px 0;border-bottom:1px solid var(--line);font-size:13px}#filesPanel summary{cursor:pointer;margin-bottom:8px}
+#fileStatus,#filePath{color:var(--text-2);margin:6px 0}#fileEntries{max-height:28vh;overflow:auto}#fileEntries button{display:block;text-align:left;white-space:normal;width:100%}
+#filePreview{white-space:pre-wrap;overflow:auto;max-height:40vh;background:var(--bg-1);padding:8px}#filePreview img{max-width:100%}#workbench [hidden],#workbench[hidden]{display:none!important}
+#termPanel{font-size:13px;padding:10px 0;border-bottom:1px solid var(--line)}#termPanel summary{cursor:pointer;margin-bottom:8px}
+#termLog{max-height:32vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;background:var(--bg-1)}#termForm{display:flex;gap:4px}#termInput{min-width:0;flex:1}#termTabs,#termDir{width:100%;margin-bottom:6px}
+
+#fileDialog{background:var(--bg-1);color:inherit;border:1px solid var(--border);border-radius:12px;width:min(620px,85vw);overflow-wrap:anywhere}#fileDialog::backdrop{background:#0007}#fileValue{width:100%;box-sizing:border-box;font:14px monospace}#fileEntries .fileActions{display:flex;gap:6px}#fileEntries .fileActions button{width:auto;font-size:11px;color:var(--text-2)}

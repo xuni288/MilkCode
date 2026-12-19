@@ -270,6 +270,7 @@ function clearChats() {
 
 let queuedPaint = null;
 function renderChat() {
+  window.Workbench?.draw();
   // A full render already includes all received deltas. Invalidate stale callbacks.
   queuedPaint = null;
   const box = $('messages');
@@ -582,8 +583,51 @@ function buildSystemMessages(round, chatMessages) {
 let skillFilter = { cat: 'all', q: '' };
 let skillsInit = false;
 
-function allSkills() { return window.__MILK_SKILLS__ || []; }
-function allPages() { return window.__MILK_PAGES__ || {}; }
+function skillDocs() { return Array.isArray(state.localDocs) ? state.localDocs : []; }
+function allSkills() { return (window.__MILK_SKILLS__ || []).concat(skillDocs().map(d=>({id:d.id,name:d.name,cat:"我的技能",kind:"doc",rel:d.id+"/SKILL.md",size:new Blob([d.text]).size,local:true}))); }
+function allPages() { return Object.assign({},window.__MILK_PAGES__,Object.fromEntries(skillDocs().map(d=>[d.id+"/SKILL.md",d.text]))); }
+function skillEnabled(path) { return !(state.disabledDocs || []).includes(path); }
+function storeDocs(docs,disabled) {
+  const old = [state.localDocs,state.disabledDocs];
+  state.localDocs = docs; state.disabledDocs = disabled;
+  if (!saveState()) { [state.localDocs,state.disabledDocs] = old; throw Error("技能保存失败"); }
+  renderSkillHeader(); renderSkillSide();
+}
+function manageDoc(s) {
+  const toggle = $("docToggle"), remove = $("docRemove");
+  if (!toggle || !remove) return;
+  toggle.hidden = s.kind !== "doc"; remove.hidden = !s.local;
+  const on = skillEnabled(s.rel); toggle.textContent = on ? "停用" : "启用";
+  $("skillAppend").disabled = !on; $("skillPath").hidden = !!s.local;
+  toggle.onclick = () => {
+    try {
+      const disabled = state.disabledDocs || [];
+      storeDocs(skillDocs(), on ? disabled.concat(s.rel) : disabled.filter(x=>x!==s.rel)); manageDoc(s);
+      $("skillMeta").textContent = s.name + (on ? " 已停用（不删除已追加到提示词的内容）" : " 已启用");
+    } catch(e) { $("skillMeta").textContent=e.message; }
+  };
+  remove.onclick = () => {
+    if (!s.local || !confirm("删除本地技能「"+s.name+"」？")) return;
+    try {
+      storeDocs(skillDocs().filter(x=>x.id!==s.id),(state.disabledDocs||[]).filter(x=>x!==s.rel));
+      toggle.hidden = remove.hidden = true; $("skillAppend").disabled = true;
+      $("skillAppend").dataset.rel = $("skillView").textContent = ""; $("skillMeta").textContent="已删除";
+    } catch(e) { $("skillMeta").textContent=e.message; }
+  };
+}
+async function importDoc(e) {
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    if (!/[.]md$/i.test(f.name) || f.size > 131072) throw Error("请选择不超过 128 KiB 的 Markdown 文档");
+    const text = await f.text(), name = f.name.slice(0,-3).trim();
+    if (!text.trim() || !name || text.includes("\0")) throw Error("技能名称或正文无效");
+    if (skillDocs().length >= 64 || skillDocs().some(d=>d.name===name)) throw Error("技能重名或已达到 64 条上限");
+    const id = "local-" + crypto.randomUUID();
+    storeDocs([...skillDocs(),{name,id,text}],(state.disabledDocs||[]).concat(id+"/SKILL.md"));
+    skillFilter = {cat:"我的技能",q:"",sel:id}; $("skillSearch").value=""; renderSkillSide();
+    selectSkill(allSkills().find(s=>s.id===id));
+  } catch(err) { $("skillMeta").textContent=err.message; } finally { e.target.value=""; }
+}
 
 /* ---- data stats shown in the skills header ---- */
 function skillStats() {
@@ -642,7 +686,7 @@ function renderSkillList() {
     d.className = 'cat-item skill-row' + (skillFilter.sel === s.id ? ' on' : '');
     d.title = s.id;
     const nm = document.createElement('div'); nm.className = 's-name';
-    nm.textContent = s.name + (s.kind === 'doc' ? '' : ' · ' + s.kind); nm.style.overflow = 'hidden'; nm.style.textOverflow = 'ellipsis'; nm.style.whiteSpace = 'nowrap';
+    nm.textContent = (skillEnabled(s.rel) ? "" : "[停用] ") + s.name + (s.kind === 'doc' ? '' : ' · ' + s.kind); nm.style.overflow = 'hidden'; nm.style.textOverflow = 'ellipsis'; nm.style.whiteSpace = 'nowrap';
     const ds = document.createElement('div'); ds.className = 's-desc'; ds.textContent = (s.desc || s.id);
     d.appendChild(nm); d.appendChild(ds);
     d.onclick = () => { skillFilter.sel = s.id; selectSkill(s); renderSkillList(); };
@@ -676,6 +720,7 @@ function skillViewHtml(s, text) {
 }
 
 function selectSkill(s) {
+  if (s) manageDoc(s);
   if (!s) { $('skillMeta').textContent = ''; return; }
   skillFilter.sel = s.id;
   const meta = document.getElementById('skillMeta');
@@ -706,7 +751,7 @@ function selectSkill(s) {
 
 function appendSkillToSystem() {
   const rel = $('skillAppend').dataset.rel;
-  if (!rel) return;
+  if (!rel || !skillEnabled(rel)) return;
   const pages = allPages();
   const text = pages[rel];
   if (!text) { $('skillMeta').textContent = '该条目不是可直接追加的文档。'; return; }
@@ -736,12 +781,13 @@ function fallbackCopy(text) {
 let sending = false;
 let aborting = false;
 
-async function send() {
+async function send(previous = null) {
+  if (window.Workbench?.switching) return;
   if (sending) return;
   const ta = $('prompt');
   if(window.Phase&&!Phase.ready()){setStatus("请等待图片加载完成并在设置中开启视觉能力");return;}
   const text = ta.value.trim() || (window.Phase&&Phase.hasPictures()?"分析图片":"");
-  if (!text) return;
+  if (!text && !previous) return;
   if(window.Phase&&!state.base){setStatus("请先配置服务地址");return;}
   if (!state.key) { setStatus('未填写 API Key，请到「设置」配置。'); return; }
   var facModel = chatModel();
@@ -754,14 +800,28 @@ async function send() {
     const c = currentChat();
     if (!c) throw new Error('当前没有可用会话');
     MC.ensureRunState(c);
-    ta.value = '';
-    const userMsg = { role: 'user', content: text };
-    if(window.Phase&&Phase.hasPictures())userMsg.pictures=Phase.take();
-    c.messages.push(userMsg);
+    if (previous) {
+      if (!state.agent.enabled || c.tasks?.[0] !== previous || previous.finished || !previous.anchor || c.messages.at(-1)?.checkpointId !== previous.anchor || previous.workspace !== agentHostInfo().workspace) return;
+      pendingMsg = c.messages.at(-1);
+      const start = c.messages.findLastIndex(m => m.role === "user");
+      for (const m of c.messages.slice(start + 1)) {
+        if (!Array.isArray(m.tool_calls)) continue;
+        m.toolResults ||= [];
+        for (const tc of m.tool_calls) if (!m.toolResults.some(r => r.id === tc.id)) {
+          m.toolResults.push({id:tc.id,name:tc.function?.name,ok:false,output:"中断，执行结果未知。先检查实际状态，不要重复执行。"});
+        }
+      }
+      pendingMsg.content = ""; pendingMsg.reasoning = "";
+    } else {
+      ta.value = '';
+      const userMsg = { role: 'user', content: text };
+      if(window.Phase&&Phase.hasPictures())userMsg.pictures=Phase.take();
+      c.messages.push(userMsg);
+      pendingMsg = { role: 'assistant', content: '', meta: '请求中…' };
+      c.messages.push(pendingMsg);
+    }
     const userTurns = c.messages.reduce((n, m) => n + (m.role === 'user' ? 1 : 0), 0);
-    if (userTurns === 1) c.title = text.slice(0, 24).replace(/\s+/g, ' ');
-    pendingMsg = { role: 'assistant', content: '', meta: '请求中…' };
-    c.messages.push(pendingMsg);
+    if (!previous && userTurns === 1) c.title = text.slice(0, 24).replace(/\s+/g, ' ');
     renderChat();
     sending = true;
     aborting = false;
@@ -774,6 +834,8 @@ async function send() {
        otherwise every prior user/assistant pair is sent twice on each agent turn. */
     const baseSystem = buildSystemMessages(userTurns, state.agent.enabled ? [] : c.messages.filter((m) => m !== pendingMsg && !m.error));
     if (state.agent.enabled) {
+      window.Workbench?.begin(c,previous);
+      if (!saveState()) throw Error("任务断点写入失败");
       await runAgentTurn(c, pendingMsg, baseSystem);
     } else {
       await runPlainTurn(pendingMsg, baseSystem);
@@ -784,6 +846,7 @@ async function send() {
     setStatus('就绪');
   } catch (e) {
     const msg = e && e.message ? e.message : String(e);
+    window.Workbench?.end(aborting ? "已停止" : "失败");
     if (pendingMsg && aborting) {
       /* The host cancels the HTTP exchange with fetchError "已停止"; that is the user's own stop, not a failure. */
       pendingMsg.content = pendingMsg.content || '';
@@ -963,7 +1026,9 @@ async function runAgentTurn(chat, pendingMsg, baseSystem) {
       return await askUser(chat, questions);
     },
     isAborted: () => aborting,
+    checkpoint: window.Workbench?.checkpoint,
     onEvent: (ev) => {
+      window.Workbench?.event(ev);
       if (ev.type === 'delta') {
         pendingMsg.content += ev.text;
         pendingMsg.meta = '生成中… ' + pendingMsg.content.length + ' 字符';
@@ -1002,9 +1067,11 @@ async function runAgentTurn(chat, pendingMsg, baseSystem) {
       } else if (ev.type === 'round_start') {
         if (ev.round > 1 && !pendingMsg.content) pendingMsg.meta = '第 ' + ev.round + ' 轮…';
       }
+      if (["assistant_tool_calls","tool_start","tool_result","round_start"].includes(ev.type) && !saveState()) throw Error("任务断点写入失败，已停止执行");
     }
   });
   // drop an empty pending bubble when a final answer arrived elsewhere
+  window.Workbench?.end(result.aborted ? "已停止" : result.limitReached ? "达到轮数上限" : "已完成");
   const lastContent = pendingMsg.content || '';
   if (result.aborted) {
     pendingMsg.meta = '已停止 · 已执行工具 ' + result.toolCount + ' 次';
@@ -1119,6 +1186,7 @@ function hydrateHostInfo() {
   if (!window.MC || typeof MC.host !== 'function' || !MC.hasBridge || !MC.hasBridge()) return;
   MC.host('env.info', {}).then((r) => {
     if (!r || typeof r !== 'object') return;
+    if ($('workspaceRoot')) $('workspaceRoot').textContent = r.workspace || "";
     window.__milkHost = {
       workspace: typeof r.workspace === 'string' ? r.workspace : '',
       os: typeof r.os === 'string' ? r.os : '',
@@ -1418,6 +1486,7 @@ function fillSettings() {
   $('streamChk').checked = !!state.stream;
   if ($('streamDefault')) $('streamDefault').checked = !!state.stream;
   if (window.MC && MC.infinite) MC.infinite.sync(state.infinite);
+  if ($("mcpLocal") && window.MC?.mcp?.localText) $("mcpLocal").value=MC.mcp.localText(state.mcp.local||[]);
   if ($('mcpServers')) $('mcpServers').value = (state.mcp.servers || []).map((s) => s.name + '|' + s.url + (s.token ? '|' + s.token : '') + (s.enabled === false ? '|off' : '')).join('\n');
   if ($('modelManual')) $('modelManual').value = '';
   syncModelBadge();
@@ -1447,7 +1516,11 @@ function persistSettings() {
       if (!parts[0] || !parts[1] || !/^https?:\/\//i.test(parts[1])) return;
       servers.push({ name: parts[0].replace(/[^a-zA-Z0-9_-]/g, '_'), url: parts[1], token: parts[2] && parts[2] !== 'off' ? parts[2] : '', enabled: parts[3] !== 'off' && parts[2] !== 'off' });
     });
-    state.mcp = { servers };
+    let local=[];
+    try { if ($("mcpLocal") && window.MC?.mcp?.parseLocal) local=MC.mcp.parseLocal($("mcpLocal").value);
+      const keys=servers.concat(local).map(s=>s.name.toLowerCase()); if(new Set(keys).size!==keys.length)throw Error("服务名重复");
+    } catch(e){ $("mcpStatus").textContent=e.message;return false; }
+    state.mcp = { servers,local };
   }
   if(!saveState())return false;
   updateBadges();
@@ -1545,6 +1618,8 @@ function boot() {
   $('stopBtn').onclick = () => {
     if (!sending || aborting) return;
     aborting = true;
+    window.Workbench?.cancelReview();
+    window.Workbench?.resume();
     $('stopBtn').disabled = true;
     if (window.MC && MC.infinite && typeof MC.infinite.cancel === 'function') {
       try { MC.infinite.cancel(); } catch (e) {}
@@ -1560,7 +1635,7 @@ function boot() {
     }
     setStatus('停止中…');
   };
-  $('sendBtn').onclick = send;
+  $('sendBtn').onclick = () => send();
   $('prompt').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
   });
@@ -1593,6 +1668,7 @@ function boot() {
   $('brCancel').onclick = closeEditor;
   $('brSave').onclick = saveBreakerEditor;
   // skills
+  if ($('docImport')) $('docImport').onchange = importDoc;
   if ($('skillSearch')) $('skillSearch').addEventListener('input', () => { skillFilter.q = $('skillSearch').value.trim(); skillFilter.cat = 'all'; skillFilter.sel = null; renderSkillSide(); });
   $('skillAppend').onclick = appendSkillToSystem;
   $('skillCopy').onclick = () => copyText($('skillView').textContent);
@@ -1603,12 +1679,34 @@ function boot() {
   };
   // settings
   $('btnLoadModels').onclick = loadModels;
+  if ($('mcpImport')) $('mcpImport').onchange = async e => {
+    const file = e.target.files[0]; if (!file) return;
+    try {
+      if (file.size > 262144) throw Error("JSON 文件上限 256 KiB");
+      const text = await file.text();
+      const field = $("mcpServers");
+      let doc; try {doc=JSON.parse(text.replace(/^\uFEFF/,""));} catch {throw Error("JSON 格式错误");}
+      const map=doc?.mcpServers;
+      if (!map || Array.isArray(map) || typeof map!=="object" || !Object.keys(map).length) throw Error("需要非空 mcpServers 对象");
+      const pairs=Object.entries(map), local=pairs.filter(([,s])=>s?.command!==undefined), http=pairs.filter(([,s])=>s?.command===undefined);
+      const box=$("mcpLocal"), old=MC.mcp.parseLocal(box.value);
+      const add=MC.mcp.parseLocal(JSON.stringify(Object.fromEntries(local))).map(s=>({...s,enabled:false}));
+      const next=http.length?MC.mcp.importHttp(JSON.stringify({mcpServers:Object.fromEntries(http)}),field.value):field.value;
+      const names=next.split(/\r?\n/).filter(Boolean).map(l=>l.split("|")[0].trim().toLowerCase()).concat([...old,...add].map(s=>s.name.toLowerCase()));
+      if(new Set(names).size!==names.length || old.length+add.length>16) throw Error("服务名重复或数量超限");
+      field.value=next; box.value=MC.mcp.localText([...old,...add]);
+      $("mcpStatus").textContent = "已追加到草稿，默认停用。核对后删除 HTTP 末尾 |off 或将 STDIO 的 enabled 设为 true 并保存。";
+    } catch(err) { $("mcpStatus").textContent = err.message; }
+    finally { e.target.value = ""; }
+  };
   if ($('mcpProbe')) $('mcpProbe').onclick = async () => {
-    persistSettings();
-    const s = (state.mcp.servers || [])[0];
-    if (!s) { $('mcpStatus').textContent = '未配置 MCP 服务器（格式：名称|URL[|token][|off]）'; return; }
+    if (persistSettings()===false) return;
+    const s = (state.mcp.servers || []).find(x=>x.enabled!==false);
+    const local=state.mcp.local?.find(x=>x.enabled);
+    if(!s && local){try{const r=await MC.mcp.probeLocal(local); $("mcpStatus").textContent="STDIO 工具数："+r.tools.length;}catch(e){$("mcpStatus").textContent=e.message;} return;}
+    if (!s) { $('mcpStatus').textContent = '没有启用的 MCP 服务器（格式：名称|URL[|token][|off]）'; return; }
     $('mcpStatus').textContent = '探测 ' + s.url + ' …';
-    const r = await MC.mcp.probe(s.url);
+    const r = await MC.mcp.probe(s.url,undefined,s.token);
     $('mcpStatus').textContent = r.ok ? ('MCP 服务器可达 HTTP ' + r.status + '；下次发言时自动 tools/list 并入工具表。') : ('探测失败：' + (r.error || ('HTTP ' + r.status)));
   };
   $('btnSave').onclick = () => { $('setStatus').textContent = persistSettings()===false?'保存失败，请导出备份。':'配置已保存。'; };
