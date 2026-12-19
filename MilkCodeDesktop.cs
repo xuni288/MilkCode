@@ -13,10 +13,10 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 
 [assembly: AssemblyTitle("MilkCode Desktop")]
-[assembly: AssemblyDescription("MilkCode Desktop 1.0.2 - OpenAI-compatible AI chat and local agent workbench")]
-[assembly: AssemblyInformationalVersion("1.0.2")]
-[assembly: AssemblyVersion("1.0.2.0")]
-[assembly: AssemblyFileVersion("1.0.2.0")]
+[assembly: AssemblyDescription("MilkCode Desktop 1.1.0 - OpenAI-compatible AI chat and local agent workbench")]
+[assembly: AssemblyInformationalVersion("1.1.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 
 static class Program
 {
@@ -29,7 +29,7 @@ static class Program
     }
 }
 
-public class MainForm : Form
+public partial class MainForm : Form
 {
     private Microsoft.Web.WebView2.WinForms.WebView2 web;
     private readonly string BaseDir = AppDomain.CurrentDomain.BaseDirectory;
@@ -57,7 +57,7 @@ public class MainForm : Form
         /* The host is a .NET Framework 4.x app: ServicePointManager.DefaultConnectionLimit and SecurityProtocol must be set explicitly or TLS can default to old Ssl3/Tls (the relay rejects with 'unable to create SSL/TLS channel'). */
         try { ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | (SecurityProtocolType)768 | SecurityProtocolType.Tls11 | SecurityProtocolType.Tls; } catch { }
         ServicePointManager.DefaultConnectionLimit = 32;
-        var httpHandler = new HttpClientHandler { AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate, UseProxy = false };
+        var httpHandler = new HttpClientHandler { AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate, AllowAutoRedirect = false, UseProxy = false };
         /* WebView2's WinINET stack may use the system proxy (registry internet settings) for localhost too, but .NET Framework's HttpClientHandler defaults to IE proxy; for a local stub/mock (or an explicit localhost target) never send it through the system proxy. For remote hosts, probe if direct works, otherwise fall back to system proxy. */
         http = new HttpClient(httpHandler);
         http.Timeout = Timeout.InfiniteTimeSpan;
@@ -80,6 +80,11 @@ public class MainForm : Form
             web.CoreWebView2.Settings.AreDevToolsEnabled = true;
             web.CoreWebView2.Settings.IsStatusBarEnabled = false;
             web.CoreWebView2.Settings.AreDefaultContextMenusEnabled = true;
+            Directory.CreateDirectory(WorkspaceDir);
+            var core = web.CoreWebView2;
+            core.NavigationStarting += (o,a) => { if(a.Uri != "https://app.milkcode.local/ui.html") a.Cancel=true; };
+            core.NewWindowRequested += (o,a) => { a.Handled=true; };
+            core.AddHostObjectToScript("milkStore",new MilkStore(ConfigDir));
             web.CoreWebView2.WebMessageReceived += OnWebMessage;
             Log("webview ready " + web.CoreWebView2.Environment.BrowserVersionString);
             // Serve the UI files from disk via a virtual host so relative <script src> / <link> all load.
@@ -109,6 +114,7 @@ public class MainForm : Form
 
     private async void OnWebMessage(object sender, Microsoft.Web.WebView2.Core.CoreWebView2WebMessageReceivedEventArgs e)
     {
+        if(e.Source!="https://app.milkcode.local/ui.html")return;
         string raw = e.WebMessageAsJson;
         try
         {
@@ -151,7 +157,6 @@ public class MainForm : Form
             if (cmd == "fs.readImage" || cmd == "env.info")
             {
                 int id0 = JsonEx.GetInt(raw, "id");
-                string p0 = ResolvePath(JsonEx.GetString(raw, "path"));
                 if (cmd == "env.info")
                 {
                     Reply("{\"type\":\"hostResult\",\"id\":" + id0 + ",\"workspace\":" + JsonEx.Quote(WorkspaceDir) + ",\"os\":" + JsonEx.Quote(Environment.OSVersion.ToString()) + ",\"user\":" + JsonEx.Quote(Environment.UserName) + "}");
@@ -159,6 +164,8 @@ public class MainForm : Form
                 }
                 try
                 {
+                    string p0 = ResolvePath(JsonEx.GetString(raw,"path"));
+                    Approve(cmd+"\n"+p0);
                     byte[] b = File.ReadAllBytes(p0);
                     string mime = p0.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? "image/png" : (p0.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) || p0.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase)) ? "image/jpeg" : (p0.EndsWith(".webp", StringComparison.OrdinalIgnoreCase) ? "image/webp" : (p0.EndsWith(".gif", StringComparison.OrdinalIgnoreCase) ? "image/gif" : "application/octet-stream"));
                     Reply("{\"type\":\"hostResult\",\"id\":" + id0 + ",\"mime\":" + JsonEx.Quote(mime) + ",\"size\":" + b.Length + ",\"data\":" + JsonEx.Quote(Convert.ToBase64String(b)) + "}");
@@ -172,7 +179,7 @@ public class MainForm : Form
             int id = JsonEx.GetInt(raw, "id");
             string _b = JsonEx.GetString(raw, "body");
             string _m = ""; try { _m = JsonEx.GetString(_b, "model"); } catch { }
-            Log("fetch id=" + id + " " + JsonEx.GetString(raw, "url") + " model=" + _m + " bodyLen=" + (_b == null ? 0 : _b.Length));
+            Log("fetch id=" + id + " model=" + _m + " bodyLen=" + (_b == null ? 0 : _b.Length));
             lock (tcLock) tcState.Remove(id);
             string url = JsonEx.GetString(raw, "url");
             string token = JsonEx.GetString(raw, "token");
@@ -203,9 +210,9 @@ public class MainForm : Form
                 {
                     HttpResponseMessage resp = await http.SendAsync(req, stream ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead, cts.Token);
                     int code = (int)resp.StatusCode;
-                    if (stream)
+                    if (stream && resp.IsSuccessStatusCode)
                     {
-                        await HandleStream(id, resp, cts.Token);
+                        using(cts.Token.Register(()=>resp.Dispose())) await HandleStream(id, resp, cts.Token, JsonEx.GetBool(raw,"rawEvents"));
                         Log("stream done id=" + id + " code=" + code); Reply("{\"type\":\"fetchResult\",\"id\":" + id + ",\"status\":" + code + ",\"body\":\"\"}");
                     }
                     else
@@ -242,9 +249,7 @@ public class MainForm : Form
     {
         if (string.IsNullOrWhiteSpace(p)) p = ".";
         p = p.Replace('/', '\\').Trim();
-        if (p.StartsWith("~")) p = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), p.TrimStart('~', '\\'));
-        string full = Path.IsPathRooted(p) ? p : Path.Combine(WorkspaceDir, p);
-        return Path.GetFullPath(full);
+        return InRoot(WorkspaceDir,p);
     }
 
     private void HandleFs(string raw, string cmd)
@@ -253,6 +258,8 @@ public class MainForm : Form
         try
         {
             string path = ResolvePath(JsonEx.GetString(raw, "path"));
+            Approve(cmd+"\n"+path);
+            path=ResolvePath(path);
             if (cmd == "fs.read")
             {
                 long offset = JsonEx.GetInt(raw, "offset_bytes");
@@ -304,7 +311,7 @@ public class MainForm : Form
             }
             else if (cmd == "fs.delete")
             {
-                if (Directory.Exists(path)) Directory.Delete(path, true);
+                if (Directory.Exists(path)) throw new IOException("不允许递归删除目录");
                 else if (File.Exists(path)) File.Delete(path);
                 Reply("{\"type\":\"hostResult\",\"id\":" + id + ",\"deleted\":true}");
             }
@@ -325,7 +332,9 @@ public class MainForm : Form
         if (timeout <= 0 || timeout > 600) timeout = 60;
         try
         {
-            string dir = string.IsNullOrWhiteSpace(cwd) ? WorkspaceDir : ResolvePath(cwd);
+            string dir = ResolvePath(cwd);
+            Approve("命令将以当前用户权限运行，不受工作区限制。\n"+dir+"\n"+command);
+            dir=ResolvePath(dir);
             if (!Directory.Exists(dir)) { Reply("{\"type\":\"hostError\",\"id\":" + id + ",\"message\":" + JsonEx.Quote("cwd not found: " + dir) + "}"); return; }
             Directory.CreateDirectory(WorkspaceDir);
             ProcessStartInfo psi = new ProcessStartInfo("cmd.exe", "/d /s /c " + command);
@@ -430,7 +439,7 @@ public class MainForm : Form
             return sb.ToString();
         }
     }
-    private async Task HandleStream(int id, HttpResponseMessage resp, CancellationToken ct)
+    private async Task HandleStream(int id, HttpResponseMessage resp, CancellationToken ct, bool rawEvents)
     {
         using (Stream s = await resp.Content.ReadAsStreamAsync())
         using (var sr = new StreamReader(s, Encoding.UTF8))
@@ -446,6 +455,7 @@ public class MainForm : Form
                 if (line.StartsWith(":")) continue;
                 if (!line.StartsWith("data:")) continue;
                 string data = line.Substring(5).Trim();
+                if(rawEvents && data!="[DONE]"){ Reply("{\"type\":\"stream\",\"id\":"+id+",\"packet\":"+JsonEx.Quote(data)+"}");continue; }
                 if (data == "[DONE]")
                 {
                     Reply("{\"type\":\"stream\",\"id\":" + id + ",\"done\":true}");

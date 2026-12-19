@@ -45,7 +45,7 @@
     add('list_directory', '列出目录内容。limit 1..200，默认 80；offset 翻页；show_hidden 包含隐藏项。', { path: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 200 }, offset: { type: 'integer', minimum: 0 }, show_hidden: { type: 'boolean' } }, ['path']);
     add('run_command', '在工作区用 Windows cmd 执行一条非交互命令，返回 stdout / stderr / 退出码。每次调用是新 shell。', { command: { type: 'string' }, cwd: { type: 'string' }, timeout_seconds: { type: 'integer', minimum: 1, maximum: 600, description: '超时秒数，默认 60' } }, ['command']);
     add('web_search', '用搜索接口查询互联网，返回标题、链接与摘要。', { query: { type: 'string' }, max_results: { type: 'integer', minimum: 1, maximum: 10 } }, ['query']);
-    add('browser_use', '抓取或打开网页并提取文本/可读正文。action: open | get_text | get_readable | get_links | info。', { action: { type: 'string', enum: ['open', 'get_text', 'get_readable', 'get_links', 'info'] }, url: { type: 'string' }, max_chars: { type: 'integer', minimum: 200, maximum: 50000 } }, ['action']);
+    add('browser_use', '抓取或打开网页并提取文本/可读正文。action: open | get_text | get_readable | get_links | info | screenshot。', { action: { type: 'string', enum: ['open', 'get_text', 'get_readable', 'get_links', 'info', 'screenshot'] }, url: { type: 'string' }, max_chars: { type: 'integer', minimum: 200, maximum: 50000 } }, ['action']);
     add('conversation_history', '读取当前会话的历史消息（分页）。', { limit: { type: 'integer', minimum: 1, maximum: 200 }, offset: { type: 'integer', minimum: 0 } }, []);
     add('request_user_input', '向用户提出一个或多个选择题，等待回答后继续。', { questions: { type: 'array', items: { type: 'object', properties: { question: { type: 'string' }, header: { type: 'string' }, options: { type: 'array', items: { type: 'object', properties: { label: { type: 'string' }, description: { type: 'string' } }, required: ['label'] } } }, required: ['question'] } } }, ['questions']);
     add('create_goal', '当用户明确要求创建或替换目标时调用；未完成目标已存在时失败。', { objective: { type: 'string' } }, ['objective']);
@@ -335,6 +335,7 @@
             return { ok: !!srow.ok, output: textOut(srow.error || srow) };
           }
           if (act === 'screenshot') {
+            if (window.Phase && (!state.vision || !confirm('允许将当前浏览器截图发送给所选视觉模型？'))) return {ok:false,output:'未开启视觉或未批准发送'};
             if (!B) return { ok: false, output: 'NO_BROWSER: 当前环境没有浏览器' };
             var shot = await B.screenshot();
             if (!shot.ok) return { ok: false, output: 'SCREENSHOT_FAILED: ' + (shot.error || '') };
@@ -527,6 +528,7 @@
       var tcalls = resp.toolCalls.map(function (tc, i) { return { id: tc.id || ('call_' + round + '_' + i), type: 'function', function: { name: tc.function.name, arguments: tc.function.arguments || '{}' } }; });
       messages.push({ role: 'assistant', content: resp.text || '', tool_calls: tcalls });
       onEvent({ type: 'assistant_tool_calls', round: round, tool_calls: tcalls, text: resp.text || '' });
+      var frames=[];
       for (var i = 0; i < tcalls.length; i++) {
         if (abort()) return { aborted: true, messages: messages, rounds: round, toolCount: toolCount };
         var tc = tcalls[i];
@@ -544,13 +546,15 @@
         if (out.length > 32000) out = out.slice(0, 32000) + '\n…（工具输出超过 32000 字符已截断）';
         if (res && res.image) {
           /* screenshot: the tool result carries the frame for multimodal models; the text keeps the metadata. */
-          messages.push({ role: 'tool', tool_call_id: tc.id, content: out + '\n[image attached as data URL]' });
+          messages.push({ role: 'tool', tool_call_id: tc.id, content: out });
+          if(window.Phase) frames.push(Phase.frame(res.image));
           onEvent({ type: 'tool_result', round: round, id: tc.id, name: tc.function.name, ok: !!res.ok, output: out, image: res.image });
         } else {
           messages.push({ role: 'tool', tool_call_id: tc.id, content: out });
           onEvent({ type: 'tool_result', round: round, id: tc.id, name: tc.function.name, ok: !!res.ok, output: out });
         }
       }
+      messages.push(...frames);
     }
     return { aborted: false, messages: messages, rounds: round, toolCount: toolCount, final: '', limitReached: true };
   };

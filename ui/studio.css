@@ -101,3 +101,12 @@ body :is(button,select,input,textarea):focus-visible { outline:2px solid var(--a
 }
 .set-card details { margin-top:18px; font-size:13px; color:var(--text-2) }
 .set-card summary { cursor:pointer }
+
+#thumbs { display:flex; gap:4px }
+#thumbs img { width:34px; height:34px; object-fit:cover; border-radius:6px }
+#usageInfo { overflow-wrap:anywhere; color:var(--text-3) }
+#usageInfo:empty { display:none }
+#saveWarning { padding:8px; background:#812628; color:white }
+#tab-chat .side #chatSearch { width:100%; min-width:0 }
+label:has(#picture),label:has(#importData) { cursor:pointer; color:var(--accent); padding:6px }
+@media(max-width:760px){#tab-chat .side #chatSearch{grid-column:2;grid-row:1} #tab-chat #chats{grid-row:2} }

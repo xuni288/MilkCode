@@ -110,16 +110,16 @@ MC.store = {
   MEM_KEY: 'milkcode.MEMORY.md',
   CHR_KEY: 'milkcode.CHARACTER.md',
   META_KEY: 'milkcode.agent.meta',
-  get: function (k, dflt) { try { var v = localStorage.getItem(k); return v == null ? dflt : v; } catch (e) { return dflt; } },
-  set: function (k, v) { try { localStorage.setItem(k, String(v)); } catch (e) { /* quota */ } },
+  get: function (k, dflt) { try { var v = (window.MilkVault || localStorage).getItem(k); return v == null ? dflt : v; } catch (e) { return dflt; } },
+  set: function (k, v) { try { (window.MilkVault || localStorage).setItem(k, String(v)); } catch (e) { throw e; } },
   memory: function () { return MC.store.get(MC.store.MEM_KEY, ''); },
   setMemory: function (t) { MC.store.set(MC.store.MEM_KEY, t); },
   character: function () { return MC.store.get(MC.store.CHR_KEY, ''); },
   setCharacter: function (t) { MC.store.set(MC.store.CHR_KEY, t); },
   getMeta: function (dflt) {
-    try { var v = JSON.parse(localStorage.getItem(MC.store.META_KEY) || 'null'); return v || dflt || {}; } catch (e) { return dflt || {}; }
+    try { var v = JSON.parse((window.MilkVault || localStorage).getItem(MC.store.META_KEY) || 'null'); return v || dflt || {}; } catch (e) { return dflt || {}; }
   },
-  setMeta: function (o) { try { localStorage.setItem(MC.store.META_KEY, JSON.stringify(o)); } catch (e) {} }
+  setMeta: function (o) { try { (window.MilkVault || localStorage).setItem(MC.store.META_KEY, JSON.stringify(o)); } catch (e) { throw e; } }
 };
 
 /* SHA-256 (synchronous) for memory revision tokens: FIPS 180-4, UTF-16 -> UTF-8. */

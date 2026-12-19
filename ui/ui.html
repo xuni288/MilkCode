@@ -30,12 +30,13 @@
   </div>
 </header>
 
+<div role="alert" id="saveWarning" hidden></div>
 <main>
   <!-- tab: chat -->
   <section id="tab-chat" role="tabpanel" class="panel on">
     <aside class="side">
       <button id="newChat" class="primary wide">＋ 新建会话</button>
-      <div class="history-caption">会话记录</div>
+      <input id="chatSearch" type="search" aria-label="搜索会话" placeholder="搜索标题和消息">
       <div id="chats" class="chat-list"></div>
       <div class="side-foot">
         <div id="status" role="status" class="status">未连接 —— 请先在「设置」填写 Base URL / API Key 并拉取模型。</div>
@@ -46,12 +47,13 @@
       <div id="messages" class="messages"></div>
       <div class="composer">
         <div class="composer-toolbar">
+          <label class="secondary small">＋ 图片<input id="picture" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden></label><div id="thumbs"></div><button id="clearPictures" class="ghost small" hidden>移除图片</button>
           <span id="modeHint" class="hint"></span>
           <span class="spacer"></span>
           <label class="chk"><input type="checkbox" id="streamChk"> 流式输出</label>
           <button id="stopBtn" class="secondary small" style="display:none">停止</button>
         </div>
-        <div class="composer-row">
+        <small role="status" id="usageInfo"></small><div class="composer-row">
           <textarea id="prompt" rows="2" aria-label="输入消息" placeholder="给 MilkCode 发送消息…"></textarea>
           <button id="sendBtn" class="primary send">发送</button>
           <span class="key-guide"><kbd>Enter</kbd> 发送　<kbd>Shift</kbd> + <kbd>Enter</kbd> 换行</span>
@@ -132,6 +134,10 @@
   <section id="tab-settings" role="tabpanel" class="panel settings">
     <div class="set-card">
       <h2>模型配置</h2>
+      <div class="row"><select id="profiles" aria-label="供应商"></select><button id="addProfile" class="secondary">新增</button><button id="delProfile" class="ghost">删除</button></div>
+      <label for="protocol">请求协议</label><select id="protocol"><option value="chat">OpenAI Chat Completions</option><option value="responses">OpenAI Responses</option><option value="anthropic">Anthropic Messages</option></select>
+      <label for="windowSize">上下文窗口（Tokens）</label><input id="windowSize" type="number" min="8192" max="2000000">
+      <label class="chk"><input type="checkbox" id="vision">视觉模型 · 允许发送附件与浏览器截图</label>
       <label for="base">Base URL</label>
       <input id="base" value="" placeholder="https://host 或 https://host/v1">
       <label for="key">API Key（Bearer）</label>
@@ -168,7 +174,7 @@
       <div id="setStatus" role="status" class="desc"></div>
     </div>
     <div class="set-card">
-      <h2>外观与 MCP</h2>
+      <h2>会话与记忆</h2><div class="row"><button id="exportData" class="secondary">导出备份</button><label class="secondary">恢复备份<input id="importData" type="file" accept=".json" hidden></label></div><p class="desc">备份不含供应商凭据。恢复会替换会话及记忆。</p><h2>外观与 MCP</h2>
       <label>主题</label>
       <div class="seg" id="themeSeg" role="group" aria-label="主题">
         <button data-theme-set="light" class="seg-btn">☀ 白天</button>
@@ -244,6 +250,9 @@
   <div id="bdStatus" class="bd-status">等待操作…</div>
 </div>
 
+<script src="vault.js"></script>
+<script src="wire.js"></script>
+<script src="phase.js"></script>
 <script src="agent.js"></script>
 <script src="browser_bridge.js"></script>
 <script src="agent_engine.js"></script>

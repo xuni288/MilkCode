@@ -37,6 +37,7 @@ if (typeof window !== 'undefined') {
   }
 }
 const DEFAULTS = {
+  providers: [],activeProvider:0,protocol:"chat",windowSize:32000,vision:false,
   base: '',
   key: '',
   model: '',
@@ -62,7 +63,7 @@ function normalize() {
   if (!isPlainObject(state)) state = JSON.parse(JSON.stringify(DEFAULTS));
   /* Persisted JSON can be hand-edited, truncated by a bad sync tool, or come from an older build.
      Coerce every field the renderer calls string methods on, so one bad value never bricks boot. */
-  if (typeof state.base !== 'string' || !state.base.trim()) state.base = DEFAULTS.base;
+  if (typeof state.base !== 'string' || (!state.base.trim() && !state.providers?.length)) state.base = DEFAULTS.base;
   state.base = state.base.trim();
   state.key = typeof state.key === 'string' ? state.key.trim() : '';
   const infiniteModes = ['n3', 'flash-1214', 'spec-1214', 'press-max', 'supreme-1214'];
@@ -130,10 +131,16 @@ function normalize() {
   state.cur = (Number.isInteger(cur) && cur >= 0 && cur < state.chats.length) ? cur : 0;
 }
 
-function saveState() { try { localStorage.setItem('milkcode_state_v2', JSON.stringify(state)); } catch (e) { /* quota */ } }
+function saveState() {
+  try {
+    if(window.Phase) Phase.snapshot();
+    (window.MilkVault||localStorage).setItem("milkcode_state_v2", JSON.stringify(state));
+    return true;
+  } catch(e) { setStatus("保存失败，请导出备份："+e.message); return false; }
+}
 function loadState() {
   try {
-    const raw = localStorage.getItem('milkcode_state_v2') || localStorage.getItem('milkcode_state');
+    const store=window.MilkVault||localStorage; const raw=store.getItem('milkcode_state_v2')||store.getItem('milkcode_state');
     const s = raw ? JSON.parse(raw) : null;
     if (isPlainObject(s)) {
       /* allow-list known keys only: a JSON "__proto__" key or stray numeric keys never reach the live state */
@@ -160,6 +167,17 @@ function post(o) {
 /* Message dispatch: milkOnHostMessage receives every host frame through the listener above. */
 
 /* HTTP through the .NET host (HttpWebRequest) so no CORS applies inside the WebView */
+async function modelRequest(body,onEvent){
+  const {p,wire}=Phase.prepare(body);
+  const path=p==="chat"?"/v1/chat/completions":p==="responses"?"/v1/responses":"/v1/messages";
+  const parser=onEvent&&p!=="chat"?MilkWire.parser(onEvent):null;
+  const result=onEvent?await callApiStream(path,wire,null,m=>{if(parser){if(m.packet)parser.packet(m.packet)}else{Phase.usage(m.usage);onEvent(m)}},!!parser):await callApi(path,wire,null);
+  if(result.status>=200&&result.status<300){
+    if(parser)Phase.usage(parser.end());
+    if(!onEvent){const j=MilkWire.decode(JSON.parse(result.body));Phase.usage(j.usage);result.body=JSON.stringify(j)}
+  }
+  return result;
+}
 function callApi(path, body, tokenOverride) {
   return new Promise((resolve, reject) => {
     if (!hasBridge) { reject(new Error('WebView2 桥接不可用（请在桌面应用中运行）')); return; }
@@ -167,7 +185,7 @@ function callApi(path, body, tokenOverride) {
     const id = seq++;
     const url = joinUrl(state.base, path);
     pending[id] = { resolve, reject, onStream: null, watchdog: setTimeout(function () { const p = pending[id]; if (!p) return; delete pending[id]; reject(new Error('请求超时 ' + path)); }, 120 * 1000) };
-    if (!post({ cmd: 'fetch', id, url, method: 'POST', token: tokenOverride == null ? state.key : tokenOverride, body: payload })) {
+    if (!post({ cmd: 'fetch', id, url, method: 'POST', ...(window.Phase && tokenOverride==null?Phase.auth():{token:tokenOverride==null?state.key:tokenOverride}), body: payload })) {
       const p = pending[id]; delete pending[id]; if (p) clearTimeout(p.watchdog);
       reject(new Error('WebView2 桥接发送失败（请重启桌面应用）'));
     }
@@ -178,7 +196,7 @@ function callApi(path, body, tokenOverride) {
    Wire: POST {cmd:'fetch',stream:true} -> host HttpClient reads SSE and forwards frames
    as {type:'stream',id,delta?,reasoning?,tool_calls?,done?,usage?}; final {type:'fetchResult',id,status,body}.
    The accumulated tool_calls array replaces what was received before, so re-sending frames is idempotent. */
-function callApiStream(path, body, tokenOverride, onEvent) {
+function callApiStream(path, body, tokenOverride, onEvent, rawEvents=false) {
   let payload;
   try { payload = JSON.stringify(body || {}); } catch (e) { return Promise.reject(e); }
   if (!hasBridge) return Promise.reject(new Error('WebView2 桥接不可用（请在桌面应用中运行）'));
@@ -202,7 +220,7 @@ function callApiStream(path, body, tokenOverride, onEvent) {
     }
   };
   try {
-    if (!post({ cmd: 'fetch', id, url: joinUrl(state.base, path), token: tokenOverride == null ? state.key : tokenOverride, body: payload, stream: true })) finish(new Error('WebView2 桥接发送失败（请重启桌面应用）'));
+    if (!post({ cmd: 'fetch', id, url: joinUrl(state.base, path), ...(window.Phase && tokenOverride==null?Phase.auth():{token:tokenOverride==null?state.key:tokenOverride}), body: payload, rawEvents, stream: true })) finish(new Error('WebView2 桥接发送失败（请重启桌面应用）'));
   } catch (e) { finish(e); }
   return promise;
 }
@@ -262,10 +280,15 @@ function renderChat() {
   } else {
     c.messages.forEach((m) => box.appendChild(renderMsg(m)));
   }
-  // chat list
+  renderHistory();
+  box.scrollTop = box.scrollHeight;
+  updateBadges();
+}
+function renderHistory(){
   const list = $('chats');
   list.innerHTML = '';
   state.chats.forEach((ch, i) => {
+    const q=$("chatSearch")?.value?.trim().toLowerCase();if(q&&!ch.title.toLowerCase().includes(q)&&!ch.messages.some(m=>String(m.content).toLowerCase().includes(q)))return;
     const item = document.createElement('div');
     item.className = 'chat-item' + (i === state.cur ? ' on' : '');
     const t = document.createElement('span'); t.className = 'ci-title'; t.textContent = ch.title || ('会话 ' + (i + 1));
@@ -276,8 +299,6 @@ function renderChat() {
     item.onclick = () => selectChat(i);
     list.appendChild(item);
   });
-  box.scrollTop = box.scrollHeight;
-  updateBadges();
 }
 
 /* ---------- tiny Markdown renderer (code fences, inline code, bold, headings, lists, links). rAF-throttled. ---------- */
@@ -339,6 +360,7 @@ function renderMsg(m) {
     }
   }
   bubble.appendChild(body);
+  for(const src of m.pictures||[]){const img=new Image();img.src=src;img.alt="图片附件";img.style.maxWidth="100%";bubble.appendChild(img)}
   /* Agent run trace: the tool calls this assistant message made and each tool's result. */
   const tcs = Array.isArray(m.tool_calls) ? m.tool_calls.filter((x) => x && typeof x === 'object') : [];
   const trs = Array.isArray(m.toolResults) ? m.toolResults.filter((x) => x && typeof x === 'object') : [];
@@ -551,7 +573,7 @@ function buildSystemMessages(round, chatMessages) {
   }
   for (const m of chatMessages) {
     if (!m || m.role === 'system' || m.role === 'error' || m.error) continue;
-    msgs.push({ role: m.role, content: m.content });
+    msgs.push({ role: m.role, content: window.Phase?Phase.content(m):m.content });
   }
   return msgs;
 }
@@ -717,8 +739,10 @@ let aborting = false;
 async function send() {
   if (sending) return;
   const ta = $('prompt');
-  const text = ta.value.trim();
+  if(window.Phase&&!Phase.ready()){setStatus("请等待图片加载完成并在设置中开启视觉能力");return;}
+  const text = ta.value.trim() || (window.Phase&&Phase.hasPictures()?"分析图片":"");
   if (!text) return;
+  if(window.Phase&&!state.base){setStatus("请先配置服务地址");return;}
   if (!state.key) { setStatus('未填写 API Key，请到「设置」配置。'); return; }
   var facModel = chatModel();
   if (!facModel) { setStatus('未选择模型：请在顶部模型下拉或「设置」里选择模型。'); return; }
@@ -732,6 +756,7 @@ async function send() {
     MC.ensureRunState(c);
     ta.value = '';
     const userMsg = { role: 'user', content: text };
+    if(window.Phase&&Phase.hasPictures())userMsg.pictures=Phase.take();
     c.messages.push(userMsg);
     const userTurns = c.messages.reduce((n, m) => n + (m.role === 'user' ? 1 : 0), 0);
     if (userTurns === 1) c.title = text.slice(0, 24).replace(/\s+/g, ' ');
@@ -812,7 +837,7 @@ async function runPlainTurn(pendingMsg, msgs) {
  const body = { model: chatModel(), messages: msgs, stream: !!state.stream };
   if (state.stream) {
     let acc = '', reasoning = '', streamErr = null;
-    const transport = function (payload, push) { return callApiStream('/v1/chat/completions', payload, null, push); };
+    const transport = function (payload, push) { return window.Phase?modelRequest(payload,push):callApiStream('/v1/chat/completions', payload, null, push); };
     const genericStream = function (payload, push) { return transport(payload, push); };
     const startStream = MC.infinite && typeof MC.infinite.call === 'function'
       ? function (payload, push) { return MC.infinite.call(genericStream, payload, push); } : transport;
@@ -845,7 +870,7 @@ async function runPlainTurn(pendingMsg, msgs) {
     else if (!pendingMsg.meta || pendingMsg.meta === '请求中…' || /^生成中…/.test(pendingMsg.meta)) pendingMsg.meta = '完成 · ' + (pendingMsg.content || '').length + ' 字符';
     if (r && r.usage) pendingMsg.meta += ' · tokens ' + r.usage;
   } else {
-    const r = await callApi('/v1/chat/completions', body, null);
+    const r = window.Phase?await modelRequest(body):await callApi('/v1/chat/completions', body, null);
     const status = r && typeof r.status === 'number' ? r.status : 0;
     let j = null, parseErr = false;
     try { j = JSON.parse(r.body); } catch (e) { parseErr = true; }
@@ -886,10 +911,11 @@ async function runAgentTurn(chat, pendingMsg, baseSystem) {
     if (m.role === 'assistant' && Array.isArray(m.tool_calls) && m.tool_calls.length) {
       wire.push({ role: 'assistant', content: m.content || '', tool_calls: m.tool_calls });
       if (Array.isArray(m.toolResults)) m.toolResults.forEach((tr) => wire.push({ role: 'tool', tool_call_id: tr.id, content: tr.output || '' }));
+      if(window.Phase)for(const tr of m.toolResults||[])if(tr.image)wire.push(Phase.frame(tr.image));
       continue;
     }
     if (m.role === 'tool') continue;
-    wire.push({ role: m.role, content: m.content || '' });
+    wire.push({ role: m.role, content: window.Phase?Phase.content(m):m.content || '' });
   }
 
   pendingMsg.role = 'assistant';
@@ -911,7 +937,7 @@ async function runAgentTurn(chat, pendingMsg, baseSystem) {
     tools: MC.toolSchemas({ web: true }).concat(mcpTools || []),
     calls: {
   stream: (path_, body_, onEvent) => {
-  const hostStream = (payload, push) => callApiStream(path_, payload, null, push);
+  const hostStream = (payload, push) => window.Phase?modelRequest(payload,push):callApiStream(path_, payload, null, push);
   const consume = (raw) => {
   let ev = raw;
   if (typeof ev === 'string') { try { ev = JSON.parse(ev); } catch (e) { return; } }
@@ -1360,7 +1386,7 @@ async function hydrateModelCatalogue() {
   if (!hasBridge || !state.key || !state.base) return;
   if (Array.isArray(state.models) && state.models.length) return;
   try {
-    const r = await fetchModelsProbe();
+    const selected=state.providers[state.activeProvider];const r = await fetchModelsProbe();if(selected!==state.providers[state.activeProvider])return;
     if (!r || r.status < 200 || r.status >= 300) return;
     const j = JSON.parse(r.body);
     const raw = Array.isArray(j) ? j : (Array.isArray(j.data) ? j.data : (Array.isArray(j.models) ? j.models : (Array.isArray(j.modelList) ? j.modelList : [])));
@@ -1385,7 +1411,7 @@ function updateBadges() {
 }
 
 function fillSettings() {
-  $('base').value = state.base || DEFAULTS.base;
+  $('base').value = state.base;
   $('key').value = state.key || '';
   $('sys').value = state.sys || '';
   $('memory').value = state.memory || '';
@@ -1398,7 +1424,8 @@ function fillSettings() {
 }
 
 function persistSettings() {
-  state.base = $('base').value.trim() || DEFAULTS.base;
+  if(window.Phase)try{Phase.settings();}catch(e){$("setStatus").textContent=e.message;return false;}
+  state.base = $('base').value.trim();
   state.key = $('key').value.trim();
   state.sys = $('sys').value;
   state.memory = $('memory').value;
@@ -1422,12 +1449,13 @@ function persistSettings() {
     });
     state.mcp = { servers };
   }
-  saveState();
+  if(!saveState())return false;
   updateBadges();
   try { if (typeof window.syncModelBadge === 'function') window.syncModelBadge(); } catch (e) {}
 }
 
 async function fetchModelsProbe() {
+  if(state.protocol==="anthropic")return callHttpMethod("GET","/v1/models",null);
   let r = await callApi('/v1/models', null, null);
   if (r.status === 405 || r.status === 404 || r.status === 501 || r.status === 400) r = await callHttpMethod('GET', '/v1/models', null);
   return r;
@@ -1442,7 +1470,7 @@ async function callHttpMethod(method, path, body) {
     if (watchdog && typeof watchdog.unref === 'function') watchdog.unref();
     pending[id] = { resolve, reject, onStream: null, watchdog };
     let ok = false;
-    try { ok = post({ cmd: 'fetch', id, url: joinUrl(state.base, path), method: method || 'GET', token: state.key, body: payload, stream: false }); } catch (e) { ok = false; }
+    try { ok = post({ cmd: 'fetch', id, url: joinUrl(state.base, path), method: method || 'GET', ...(window.Phase?Phase.auth():{token:state.key}), body: payload, stream: false }); } catch (e) { ok = false; }
     if (!ok) {
       delete pending[id];
       try { clearTimeout(watchdog); } catch (e) {}
@@ -1451,13 +1479,13 @@ async function callHttpMethod(method, path, body) {
   });
 }
 async function loadModels() {
-  persistSettings();
+  if(persistSettings()===false)return;
   const sel = $('model');
   const old = state.model;
   $('setStatus').textContent = '拉取模型列表…';
   try {
     /* POST first for relays that only route POST through a proxy; a 404/405/501/400 answer retries with GET, which is the OpenAI-compatible verb. */
-    let r = await fetchModelsProbe();
+    const selected=state.providers[state.activeProvider];let r = await fetchModelsProbe();if(selected!==state.providers[state.activeProvider])return;
     if (r.status < 200 || r.status >= 300) throw new Error('HTTP ' + r.status + ': ' + (r.body || '').slice(0, 200));
     const j = JSON.parse(r.body);
     const raw = Array.isArray(j) ? j : (Array.isArray(j.data) ? j.data : (Array.isArray(j.models) ? j.models : (Array.isArray(j.modelList) ? j.modelList : [])));
@@ -1480,10 +1508,10 @@ async function loadModels() {
 }
 
 async function testConnection() {
-  persistSettings();
+  if(persistSettings()===false)return;
   $('setStatus').textContent = '测试中…';
   try {
-    const r = await fetchModelsProbe();
+    const selected=state.providers[state.activeProvider];const r = await fetchModelsProbe();if(selected!==state.providers[state.activeProvider])return;
     $('setStatus').textContent = (r.status === 405 || r.status === 404 || r.status === 501 || r.status === 400) ? '连接返回 HTTP ' + r.status + '（POST 与 GET 都被拒）' : (r.status >= 200 && r.status < 300 ? '连接成功 HTTP ' + r.status : '连接返回 HTTP ' + r.status + '：' + (r.body || '').slice(0, 120));
   } catch (e) {
     $('setStatus').textContent = '连接失败：' + (e && e.message ? e.message : String(e));
@@ -1492,6 +1520,7 @@ async function testConnection() {
 
 /* ---------------- wiring ---------------- */
 function boot() {
+  if(window.MilkVault?.failed)return;
   if (window.__MC_BOOT_DONE) return; window.__MC_BOOT_DONE = true;
   window.__MC_BOOT = { stage: 'start' };
   try { if (window.addEventListener) window.addEventListener('error', function (ev) { window.__MC_BOOT.err = String(ev && (ev.message || ev.error)); }); } catch (e7) {}
@@ -1503,6 +1532,7 @@ function boot() {
   if ($('streamDefault')) $('streamDefault').addEventListener('change', () => { state.stream = $('streamDefault').checked; if ($('streamChk')) $('streamChk').checked = state.stream; saveState(); });
 
   try { loadState(); } catch (e) { window.__MC_BOOT.err = 'loadState: ' + e; }
+  if(window.Phase) Phase.init();
   window.__MC_BOOT.stage = 'fill';
   try { fillSettings(); } catch (e) { window.__MC_BOOT.err = 'fillSettings: ' + e; }
   applyTheme();
@@ -1581,7 +1611,7 @@ function boot() {
     const r = await MC.mcp.probe(s.url);
     $('mcpStatus').textContent = r.ok ? ('MCP 服务器可达 HTTP ' + r.status + '；下次发言时自动 tools/list 并入工具表。') : ('探测失败：' + (r.error || ('HTTP ' + r.status)));
   };
-  $('btnSave').onclick = () => { persistSettings(); $('setStatus').textContent = '配置已保存。'; };
+  $('btnSave').onclick = () => { $('setStatus').textContent = persistSettings()===false?'保存失败，请导出备份。':'配置已保存。'; };
   $('btnTest').onclick = testConnection;
   if (window.__MILK_STREAM_DEFAULT__ === false) { state.stream = false; $('streamChk').checked = $('streamDefault').checked = false; }
   /* stop button visibility follows the sending state */

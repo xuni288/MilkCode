@@ -123,7 +123,7 @@
 
   function readServers() {
     try {
-      var st = JSON.parse(localStorage.getItem('milkcode_state_v2') || '{}');
+      var st = JSON.parse((window.MilkVault || localStorage).getItem('milkcode_state_v2') || '{}');
       var list = (st.mcp && st.mcp.servers) || [];
       return Array.isArray(list) ? list : [];
     } catch (e) { return []; }
