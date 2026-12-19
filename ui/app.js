@@ -37,6 +37,7 @@ if (typeof window !== 'undefined') {
   }
 }
 const DEFAULTS = {
+  roles: [],flows: [],desktop: {},
   providers: [],activeProvider:0,protocol:"chat",windowSize:32000,vision:false,
   base: '',
   key: '',
@@ -271,6 +272,8 @@ function clearChats() {
 let queuedPaint = null;
 function renderChat() {
   window.Workbench?.draw();
+  window.Workbench?.schedule?.draw();
+  window.Automation?.draw();
   // A full render already includes all received deltas. Invalidate stale callbacks.
   queuedPaint = null;
   const box = $('messages');
@@ -781,12 +784,13 @@ function fallbackCopy(text) {
 let sending = false;
 let aborting = false;
 
-async function send(previous = null) {
+async function send(previous = null, scheduledText = "", targetChat = null) {
+  if (targetChat && !state.chats.includes(targetChat)) return;
   if (window.Workbench?.switching) return;
   if (sending) return;
   const ta = $('prompt');
   if(window.Phase&&!Phase.ready()){setStatus("请等待图片加载完成并在设置中开启视觉能力");return;}
-  const text = ta.value.trim() || (window.Phase&&Phase.hasPictures()?"分析图片":"");
+  const text = scheduledText || ta.value.trim() || (window.Phase&&Phase.hasPictures()?"分析图片":"");
   if (!text && !previous) return;
   if(window.Phase&&!state.base){setStatus("请先配置服务地址");return;}
   if (!state.key) { setStatus('未填写 API Key，请到「设置」配置。'); return; }
@@ -797,7 +801,7 @@ async function send(previous = null) {
   try {
     if (!Array.isArray(state.chats)) state.chats = [];
     if (!state.chats.length) newChat();
-    const c = currentChat();
+    const c = targetChat || currentChat();
     if (!c) throw new Error('当前没有可用会话');
     MC.ensureRunState(c);
     if (previous) {
@@ -813,7 +817,7 @@ async function send(previous = null) {
       }
       pendingMsg.content = ""; pendingMsg.reasoning = "";
     } else {
-      ta.value = '';
+      if (!scheduledText) ta.value = '';
       const userMsg = { role: 'user', content: text };
       if(window.Phase&&Phase.hasPictures())userMsg.pictures=Phase.take();
       c.messages.push(userMsg);
@@ -833,6 +837,7 @@ async function send(previous = null) {
        history itself below (including tool_calls/tool_results), so it must receive system prompts only —
        otherwise every prior user/assistant pair is sent twice on each agent turn. */
     const baseSystem = buildSystemMessages(userTurns, state.agent.enabled ? [] : c.messages.filter((m) => m !== pendingMsg && !m.error));
+    if (typeof c.persona?.prompt === "string") baseSystem.unshift({role:"system",content:c.persona.prompt.slice(0,8000)});
     if (state.agent.enabled) {
       window.Workbench?.begin(c,previous);
       if (!saveState()) throw Error("任务断点写入失败");
@@ -844,6 +849,8 @@ async function send(previous = null) {
     renderChat();
     try { renderAgentPanel(); } catch (e1) {}
     setStatus('就绪');
+    if (!scheduledText) window.Automation?.notify();
+    return aborting ? '已停止' : pendingMsg.runOutcome || '已完成';
   } catch (e) {
     const msg = e && e.message ? e.message : String(e);
     window.Workbench?.end(aborting ? "已停止" : "失败");
@@ -866,6 +873,7 @@ async function send(previous = null) {
     } else {
       setStatus('发送失败：' + msg);
     }
+    return aborting ? '已停止' : '失败';
   } finally {
     sending = false;
     aborting = false;
@@ -1071,7 +1079,8 @@ async function runAgentTurn(chat, pendingMsg, baseSystem) {
     }
   });
   // drop an empty pending bubble when a final answer arrived elsewhere
-  window.Workbench?.end(result.aborted ? "已停止" : result.limitReached ? "达到轮数上限" : "已完成");
+  pendingMsg.runOutcome = result.aborted ? "已停止" : result.limitReached ? "达到轮数上限" : "已完成";
+  window.Workbench?.end(pendingMsg.runOutcome);
   const lastContent = pendingMsg.content || '';
   if (result.aborted) {
     pendingMsg.meta = '已停止 · 已执行工具 ' + result.toolCount + ' 次';
@@ -1162,7 +1171,8 @@ function callApiRaw(method, url, headers) {
   return new Promise((resolve, reject) => {
     if (!hasBridge) { reject(new Error('WebView2 桥接不可用（请在桌面应用中运行）')); return; }
     let settled = false;
-    const id = 'raw' + (rawSeq++);
+    // Native request IDs are Int32; reserve negative IDs for raw HTTP.
+    const id = -(rawSeq++);
     const done = (fn) => (v) => {
       if (settled) return;
       settled = true; delete pending[id];
@@ -1721,6 +1731,8 @@ function boot() {
   try { updateBadges(); } catch (e) { window.__MC_BOOT.err = (window.__MC_BOOT.err || '') + ' updateBadges: ' + e; }
   try { hydrateModelCatalogue(); } catch (e) { window.__MC_BOOT.err = (window.__MC_BOOT.err || '') + ' hydrateModels: ' + e; }
   try { hydrateHostInfo(); } catch (e) { window.__MC_BOOT.err = (window.__MC_BOOT.err || '') + ' hydrateHost: ' + e; }
+  if (window.Workbench?.schedule) setInterval(() => Workbench.schedule.tick(), 3000);
+  window.Automation?.init();
   window.__MC_BOOT.stage = 'done';
 
   try { if (window.__MC_BOOT.err && typeof document !== 'undefined' && document.getElementById) { var st = document.getElementById('setStatus'); if (st) st.textContent = '启动告警：' + window.__MC_BOOT.err; try { post({ cmd: 'log', message: 'boot: ' + window.__MC_BOOT.err }); } catch (e5) {} } } catch (e6) {}

@@ -236,12 +236,12 @@ window.Workbench = (() => {
     for (const t of sessions.values()) t.option.textContent = "终端 " + t.id + (t.live || t.busy ? " · 运行中" : "");
     log.textContent = current.output; log.scrollTop = log.scrollHeight;
     input.disabled = el("termRun").disabled = !!(current.busy || current.stopping);
-    dir.disabled = input.disabled || !!current.live; el("termStop").disabled = !current.live || !!current.stopping;
+    el("termKind").disabled = dir.disabled = input.disabled || !!current.live; el("termStop").disabled = !current.live || !!current.stopping;
     el("termClose").disabled = current.busy || current.live || sessions.size === 1;
     el("termNew").disabled = sessions.size >= 8;
   }
   function select(t) {
-    current = t; tabs.value = t.id; input.value = t.draft; dir.value = t.cwd; render();
+    current = t; tabs.value = t.id; input.value = t.draft; dir.value = t.cwd; el("termKind").value=t.kind||"cmd"; render();
   }
   function create() {
     if (sessions.size >= 8) return;
@@ -253,6 +253,7 @@ window.Workbench = (() => {
   Workbench.resetTerms = () => { sessions.clear(); tabs.replaceChildren(); create(); };
   tabs.onchange = () => select(sessions.get(tabs.value));
   input.oninput = () => current.draft = input.value;
+  el("termKind").onchange = () => current.kind=el("termKind").value;
   dir.oninput = () => current.cwd = dir.value;
   el("termNew").onclick = create;
   el("termClose").onclick = () => {
@@ -282,10 +283,96 @@ window.Workbench = (() => {
     if (t.busy || t.stopping || (!t.live && !line.trim()) || Workbench.switching) return;
     t.cwd = dir.value.trim() || "."; t.busy = true; t.exited = false; render();
     try {
-      await MC.host("term.send",{key:Number(t.id),cwd:t.cwd,line});
+      await MC.host("term.send",{key:Number(t.id),cwd:t.cwd,line,linux:t.kind==="wsl"});
       t.live = !t.exited; t.draft = ""; if (current === t) input.value = "";
     } catch(err) { append(t,"错误：" + err.message + "\n"); }
     finally { t.busy = false; render(); if (current === t) input.focus(); }
   };
   Workbench.resetTerms();
+})();
+
+// Only schedules explicitly armed in this window can send a message.
+(() => {
+  const el = id => document.getElementById(id);
+  const armed = new WeakMap();
+  const valid = j => j && Number.isSafeInteger(j.at) && j.at > 0 && j.at < 8640000000000000 && typeof j.text === "string" && j.text.trim() && j.text.length <= 4000;
+  function binding(c) { return JSON.stringify([c?.persona,state.searchUrl,state.base,chatModel(),state.protocol,state.activeProvider,!!state.agent.enabled,agentHostInfo().workspace]); }
+  const periods = ["仅一次","每天","每周"];
+  let running = false;
+  function jobs(c) {
+    if (!c) return [];
+    if (!Array.isArray(c.schedules)) c.schedules = [];
+    if (valid(c.schedule)) { c.schedules.push({...c.schedule,period:0}); delete c.schedule; }
+    return c.schedules;
+  }
+  function draw() {
+    const c = currentChat(), list = el("scheduleList"), items = jobs(c).filter(valid);
+    list.replaceChildren();
+    el("scheduleState").textContent = `当前会话 ${items.length} / 20`;
+    el("scheduleAdd").disabled = items.length >= 20;
+    for (const j of items.sort((a,b)=>a.at-b.at)) {
+      const row = document.createElement("div"), live = armed.has(j);
+      row.textContent = `${periods[j.period] || "仅一次"} · ${new Date(j.at).toLocaleString()} · ${live ? "等待执行" : "已暂停"}\n${j.text.slice(0,100)}`;
+      const controls = document.createElement("div");
+      for (const label of [live ? "暂停" : "恢复","取消任务"]) {
+        const btn = document.createElement("button"); btn.className = "ghost small"; btn.textContent = label;
+        btn.onclick = () => {
+          if (currentChat() !== c || !jobs(c).includes(j)) return;
+          if (label === "恢复") return arm(j);
+          if (label === "取消任务") {
+            const old = c.schedules; c.schedules = old.filter(x=>x!==j);
+            if (!saveState()) { c.schedules = old; return; }
+          }
+          armed.delete(j); draw();
+        }; controls.append(btn);
+      }
+      row.append(controls); list.append(row);
+    }
+    const history = Array.isArray(c?.scheduleHistory) ? c.scheduleHistory : [];
+    el("scheduleHistory").textContent = history.slice(0,30).map(r=>new Date(r?.time).toLocaleString()+" · "+(r?.status || "状态未知")+" · "+String(r?.title||"").slice(0,48)).join("\n") || "暂无记录";
+  }
+  function arm(previous) {
+    const c = currentChat(); if (!c) return setStatus("请先新建会话");
+    const old = jobs(c); if (!previous && old.filter(valid).length >= 20) return;
+    const at = new Date(el("scheduleTime").value).getTime() || previous?.at;
+    const flow = previous ? previous.flow : state.flows?.[el("scheduleFlow").value];
+    const j = {at,flow,text:flow?.name || previous?.text || el("scheduleText").value.trim(),period:previous?.period ?? Number(el("schedulePeriod").value)};
+    if (!valid(j) || at <= Date.now() || ![0,1,2].includes(j.period)) return setStatus("请输入任务和未来的执行时间");
+    if (!chatModel() || !state.base || !state.key || !agentHostInfo().workspace) return setStatus("请先连接工作区并配置模型");
+    if (!confirm(`在当前会话发送给 ${chatModel()}（${state.agent.enabled?"智能体":"普通聊天"}）？\n${periods[j.period]} · ${new Date(at).toLocaleString()}\n${j.text}${flow?"\n"+flow.body:""}`)) return;
+    c.schedules = previous ? old.map(x=>x===previous?j:x) : [...old,j];
+    if (!saveState()) { c.schedules = old; return; }
+    armed.set(j,binding(c)); if (!previous) el("scheduleText").value = ""; el("scheduleTime").value = ""; draw();
+  }
+  async function tick(now = Date.now()) {
+    if (running || window.Automation?.busy) return;
+    const due = (state.chats || [currentChat()]).flatMap(c=>jobs(c).filter(j=>valid(j) && armed.has(j) && j.at <= now).map(j=>({c,j}))).sort((a,b)=>a.j.at-b.j.at);
+    for (const {c,j} of due) {
+      if (now-j.at > 60000 || binding(c) !== armed.get(j) || !state.key) { armed.delete(j); draw(); continue; }
+      if (sending || Workbench.switching || window.Phase?.hasPictures()) return;
+      if (c.messages.at(-1)?.checkpointId) continue;
+      const old = c.schedules, history = c.scheduleHistory, date = new Date(j.at);
+      const entry = {time:now,title:j.text.slice(0,48),status:"已调度，结果未确认"};
+      c.scheduleHistory = [entry,...(Array.isArray(history)?history.slice(0,29):[])];
+      c.schedules = old.filter(x=>x!==j); armed.delete(j);
+      let next;
+      if (j.period) {
+        date.setDate(date.getDate()+(j.period===1?1:7));
+        next = {...j,at:date.getTime()}; c.schedules.push(next);
+      }
+      if (!saveState()) { c.schedules = old; c.scheduleHistory = history; draw(); return; }
+      if (next) armed.set(next,binding(c));
+      running = true;
+      try { draw(); entry.status = (j.flow ? await Automation.execute(c,j.flow) : await send(null,j.text,c)) || "未发送"; if(!j.flow) window.Automation?.notify(); }
+      catch { entry.status = "失败"; }
+      finally {
+        running = false;
+        if (entry.status !== "已完成" && next) armed.delete(next);
+        if (!saveState() && next) armed.delete(next); draw();
+      }
+      return;
+    }
+  }
+  el("scheduleAdd").onclick = () => arm(null);
+  Workbench.schedule = {draw,tick,binding};
 })();

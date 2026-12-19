@@ -74,10 +74,36 @@
 <button id="closePreview" hidden>关闭预览</button><pre id="filePreview" hidden></pre></details><details id="termPanel"><summary>终端会话</summary>
 <select id="termTabs" aria-label="终端会话"><option value="1">终端 1</option></select>
 <button class="secondary small" id="termNew">新建</button> <button class="ghost small" id="termClose">关闭</button>
-<p>独立 CMD 会话 · 每行需审批，命令不受工作区限制。中断将结束整个会话和子进程。</p>
+<p>独立命令会话 · 每行需审批，命令不受工作区限制。中断将结束整个会话和子进程。</p>
+<select id="termKind" aria-label="终端类型"><option value="cmd">Windows CMD</option><option value="wsl">WSL · 默认发行版</option></select>
 <input id="termDir" aria-label="终端目录" value="."><pre role="log" id="termLog"></pre>
 <form id="termForm"><input id="termInput" aria-label="终端命令" placeholder="输入命令后回车" autocomplete="off" maxlength="500"><button class="secondary small" id="termRun">执行</button></form>
 <button class="ghost small" id="termStop">中断会话</button> <button class="ghost small" id="termClear">清空输出</button></details>
+<details id="flowsPanel"><summary>自动化工作流</summary>
+<small>每行一步，{{上一步}} 引用上次输出。条件行示例：?包含词|匹配时提示|否则提示。空分支跳过。</small>
+<input id="flowName" placeholder="工作流名称" aria-label="工作流名称" maxlength="60"><textarea id="flowBody" rows="5" maxlength="4000" placeholder="整理资料&#10;总结 {{上一步}}" aria-label="工作流步骤"></textarea>
+<label><input type="checkbox" id="flowRetry"> 普通聊天失败重试一次</label><button id="flowSave">保存为新工作流</button>
+<select id="flowPick" aria-label="选择工作流"></select><button id="flowRun">运行</button><button id="flowDelete">删除</button>
+<div id="flowProgress" role="status"></div><details><summary>工作流历史</summary><div id="flowLog"></div></details><button id="flowExport">导出工作流及本会话任务</button><label>导入 JSON<input id="flowFile" type="file" accept=".json"></label>
+<small>导出为明文，不含执行历史。导入任务默认暂停。</small></details>
+<details id="rolesPanel"><summary>角色管理中心</summary>
+<select id="rolePick" aria-label="选择角色"></select><input id="roleName" maxlength="60" aria-label="角色名称" placeholder="角色名称"><textarea id="roleBody" maxlength="8000" rows="5" aria-label="角色说明" placeholder="描述角色、语气和工作方式"></textarea>
+<button id="roleSave">保存角色</button><button id="roleApply">应用到当前会话</button><button id="roleOff">停用</button><button id="roleDelete">删除</button><div id="roleStatus"></div>
+<button id="roleExport">导出角色卡</button><label>导入 JSON 角色卡<input type="file" id="roleFile" accept=".json"></label></details>
+<details id="desktopPanel"><summary>搜索、语音与桌面</summary>
+<label>智能体搜索引擎<select id="searchPick"><option value="">DuckDuckGo</option><option value="bing">Bing</option><option value="baidu">百度</option><option value="google">Google</option><option value="custom">自定义 HTTPS</option></select></label>
+<input id="searchTemplate" placeholder="https://example.org/search?q={q}" aria-label="搜索模板"><button id="searchSave">保存搜索设置</button><hr>
+<button id="voiceListen">语音输入</button><button id="voiceSpeak">朗读最后回复</button><button id="voiceStop">停止语音</button>
+<label><input type="checkbox" id="trayMode"> 最小化到托盘</label><label><input type="checkbox" id="bubbleMode"> 悬浮助手</label><label><input type="checkbox" id="noticeMode"> Windows 任务通知</label>
+<small>关闭窗口将退出应用。后台调度需要保持应用运行。</small></details>
+<div id="studioStatus" role="status"></div>
+<details id="schedulePanel"><summary>定时任务</summary>
+<small>应用运行时跨会话按时发送。逾期超过一分钟、配置变更或重启后需手动恢复。恢复过期任务请先选择新时间。</small>
+<p id="scheduleState" role="status"></p><input id="scheduleTime" type="datetime-local" aria-label="本地执行时间">
+<select id="schedulePeriod" aria-label="重复周期"><option value="0">仅一次</option><option value="1">每天</option><option value="2">每周</option></select>
+<select id="scheduleFlow" aria-label="定时执行内容"><option value="">发送消息</option></select>
+<textarea id="scheduleText" rows="3" maxlength="4000" placeholder="要发送的消息" aria-label="定时任务内容"></textarea>
+<button id="scheduleAdd">添加任务</button><div id="scheduleList"></div><details><summary>执行历史 · 最近 30 次</summary><div id="scheduleHistory"></div></details></details>
 <div id="runList"></div></aside>
   </section>
 
@@ -283,6 +309,7 @@
 <script src="data_versions.js"></script>
 <script src="data_pages.js"></script>
 <script src="workbench.js"></script>
+<script src="automation.js"></script>
 <script src="app.js"></script>
 <script src="infinite-gen-n.js"></script>
 </body>

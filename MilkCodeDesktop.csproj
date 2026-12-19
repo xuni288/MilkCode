@@ -15,6 +15,7 @@
     <NoWarn>CS0168;CS1998;CS1701;CS1702</NoWarn>
   </PropertyGroup>
   <ItemGroup>
+    <Reference Include="System.Speech" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
     <Reference Include="System.Security" />
     <Reference Include="System.Net.Http" />

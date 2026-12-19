@@ -124,3 +124,9 @@ label:has(#picture),label:has(#importData) { cursor:pointer; color:var(--accent)
 #termLog{max-height:32vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;background:var(--bg-1)}#termForm{display:flex;gap:4px}#termInput{min-width:0;flex:1}#termTabs,#termDir{width:100%;margin-bottom:6px}
 
 #fileDialog{background:var(--bg-1);color:inherit;border:1px solid var(--border);border-radius:12px;width:min(620px,85vw);overflow-wrap:anywhere}#fileDialog::backdrop{background:#0007}#fileValue{width:100%;box-sizing:border-box;font:14px monospace}#fileEntries .fileActions{display:flex;gap:6px}#fileEntries .fileActions button{width:auto;font-size:11px;color:var(--text-2)}
+
+#schedulePanel :is(input,textarea){width:100%;box-sizing:border-box;margin:5px 0}#scheduleState{overflow-wrap:anywhere}
+
+#scheduleList,#scheduleHistory,#flowLog{white-space:pre-wrap;overflow-wrap:anywhere;max-height:30vh;overflow:auto}#scheduleList>div{padding:8px 0;border-bottom:1px solid var(--border)}#schedulePeriod{width:100%}
+
+#workbench :is(select,textarea,input:not([type=checkbox])){display:block;width:100%;min-width:0;box-sizing:border-box;margin:6px 0;padding:6px;color:var(--text);background:var(--bg-shell);border:1px solid var(--line);border-radius:6px}#workbench label{display:block;margin:7px 0}#workbench details{margin:8px 0;font-size:13px}#workbench summary{cursor:pointer;padding:5px 0}#studioStatus,#flowProgress,#roleStatus{color:var(--text-2);font-size:12px;margin:6px 0}#workbench button{margin:2px 0}

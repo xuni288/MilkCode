@@ -137,7 +137,7 @@ public partial class MainForm {
 }`);
   const opts = {cwd:temp,stdio:'inherit',timeout:30000,env:{...process.env,MILK_TEST_NODE:process.execPath}};
   const csc = path.join(process.env.SystemRoot,'Microsoft.NET','Framework64','v4.0.30319','csc.exe');
-  execFileSync(csc,['/nologo','/codepage:65001','/main:MainForm','/out:Check.exe',...refs.map(r=>'/r:'+r+'.dll'),'Host.cs','Store.cs','Check.cs'],opts);
+  execFileSync(csc,['/nologo','/codepage:65001','/main:MainForm','/out:Check.exe','/r:'+path.join(process.env.SystemRoot,'Microsoft.NET/assembly/GAC_MSIL/System.Speech/v4.0_4.0.0.0__31bf3856ad364e35/System.Speech.dll'),...refs.map(r=>'/r:'+r+'.dll'),'Host.cs','Store.cs','Check.cs'],opts);
   execFileSync(path.join(temp,'Check.exe'),[],opts);
 } finally {
   fs.rmSync(temp,{recursive:true,force:true,maxRetries:3});

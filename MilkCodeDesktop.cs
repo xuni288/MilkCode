@@ -13,10 +13,10 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 
 [assembly: AssemblyTitle("MilkCode Desktop")]
-[assembly: AssemblyDescription("MilkCode Desktop 1.2.0 - OpenAI-compatible AI chat and local agent workbench")]
-[assembly: AssemblyInformationalVersion("1.2.0")]
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyDescription("MilkCode Desktop 1.3.0 - OpenAI-compatible AI chat and local agent workbench")]
+[assembly: AssemblyInformationalVersion("1.3.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyFileVersion("1.3.0.0")]
 
 static class Program
 {
@@ -65,6 +65,67 @@ public partial class MainForm : Form
         FormClosed += (s, e) => { StopTerminals(); lock(procsLock) foreach(var p in procs.Values) try{p.Kill();}catch{} try { if (currentCts != null) currentCts.Cancel(); } catch { } };
     }
 
+    NotifyIcon tray; Form bubble; bool hideOnMinimize;
+    System.Windows.Forms.Timer pulse;
+    System.Speech.Synthesis.SpeechSynthesizer speaker;
+    System.Speech.Recognition.SpeechRecognitionEngine listener;
+    void RestoreDesktop() { Show(); WindowState=FormWindowState.Normal; Activate(); }
+    void SetBubble(bool visible) {
+        if (!visible) { if(bubble!=null) bubble.Hide(); return; }
+        if(bubble==null || bubble.IsDisposed) {
+            var area=Screen.FromControl(this).WorkingArea;
+            bubble=new Form { Text="MilkCode", TopMost=true, ShowInTaskbar=false, FormBorderStyle=FormBorderStyle.FixedToolWindow, StartPosition=FormStartPosition.Manual, Width=174, Height=84 };
+            bubble.Left=area.Right-bubble.Width-20; bubble.Top=area.Bottom-bubble.Height-40;
+            var open=new Button { Text="打开对话", Dock=DockStyle.Fill };
+            var mic=new Button { Text="听写", Width=62, Dock=DockStyle.Right };
+            open.Click+=(s,e)=>RestoreDesktop();
+            mic.Click+=(s,e)=>{ RestoreDesktop(); Reply("{\"type\":\"startVoice\"}"); };
+            bubble.Controls.Add(open); bubble.Controls.Add(mic);
+        }
+        bubble.Show();
+    }
+    void SetupDesktop() {
+        var menu=new ContextMenuStrip();
+        menu.Items.Add("打开 MilkCode",null,(s,e)=>RestoreDesktop());
+        menu.Items.Add("显示 / 隐藏悬浮助手",null,(s,e)=>SetBubble(bubble==null||!bubble.Visible));
+        menu.Items.Add("退出",null,(s,e)=>Close());
+        tray=new NotifyIcon { Icon=System.Drawing.SystemIcons.Application,Text="MilkCode Desktop 1.3.0",ContextMenuStrip=menu,Visible=true };
+        tray.DoubleClick+=(s,e)=>RestoreDesktop(); tray.BalloonTipClicked+=(s,e)=>RestoreDesktop();
+        Resize+=(s,e)=>{if(hideOnMinimize && WindowState==FormWindowState.Minimized) Hide();};
+        pulse=new System.Windows.Forms.Timer {Interval=5000};
+        pulse.Tick+=(s,e)=>{if(!Visible || WindowState==FormWindowState.Minimized) Reply("{\"type\":\"schedulePulse\"}");}; pulse.Start();
+        FormClosed+=(s,e)=>{pulse.Dispose();tray.Visible=false;tray.Dispose();menu.Dispose();if(bubble!=null)bubble.Dispose();if(speaker!=null)speaker.Dispose();if(listener!=null) listener.Dispose();};
+    }
+    async Task DesktopAction(string raw,string cmd) {
+        int id=JsonEx.GetInt(raw,"id");string text="";
+        try {
+            if(cmd=="desktop.tray") hideOnMinimize=JsonEx.GetBool(raw,"value");
+            else if(cmd=="desktop.bubble") SetBubble(JsonEx.GetBool(raw,"value"));
+            else if(cmd=="desktop.notify") tray.ShowBalloonTip(4000,"MilkCode","任务状态已更新，点击查看。",ToolTipIcon.Info);
+            else if(cmd=="desktop.stop") { if(speaker!=null)speaker.SpeakAsyncCancelAll(); if(listener!=null)listener.RecognizeAsyncCancel(); }
+            else if(cmd=="desktop.speak") {
+                string message=JsonEx.GetString(raw,"text");
+                if(message.Length==0||message.Length>8000)throw new IOException("朗读长度应为 1 至 8000 个字符");
+                if(speaker==null) speaker=new System.Speech.Synthesis.SpeechSynthesizer();
+                speaker.SpeakAsyncCancelAll();speaker.SpeakAsync(message);
+            } else if(cmd=="desktop.listen") {
+                if(listener!=null)throw new IOException("正在听写");
+                Approve("启用麦克风进行一次本地听写，最多 20 秒，内容只填入输入框。");
+                var done=new TaskCompletionSource<string>();
+                using(var input=new System.Speech.Recognition.SpeechRecognitionEngine()){
+                    listener=input;
+                    try {
+                        input.LoadGrammar(new System.Speech.Recognition.DictationGrammar()); input.SetInputToDefaultAudioDevice();
+                        input.RecognizeCompleted+=(s,e)=>{if(e.Error!=null) done.TrySetException(e.Error);else done.TrySetResult(e.Cancelled||e.Result==null?"":e.Result.Text);};
+                        input.RecognizeAsync(System.Speech.Recognition.RecognizeMode.Single);
+                        if(await Task.WhenAny(done.Task,Task.Delay(20000))!=done.Task){input.RecognizeAsyncCancel();throw new IOException("听写超时");}
+                        text=await done.Task;
+                    } finally {listener=null;}
+                }
+            } else throw new IOException("未知桌面操作");
+            Reply("{\"type\":\"hostResult\",\"id\":"+id+",\"text\":"+JsonEx.Quote(text)+"}");
+        }catch(Exception ex){Reply("{\"type\":\"hostError\",\"id\":"+id+",\"message\":"+JsonEx.Quote(ex.Message)+"}");}
+    }
     private void Log(string s)
     {
         try { File.AppendAllText(DiagFile, s + "\r\n"); } catch { }
@@ -84,6 +145,7 @@ public partial class MainForm : Form
             var core = web.CoreWebView2;
             core.NavigationStarting += (o,a) => { if(a.Uri != "https://app.milkcode.local/ui.html") a.Cancel=true; else StopTerminals(); };
             core.NewWindowRequested += (o,a) => { a.Handled=true; };
+            SetupDesktop();
             core.AddHostObjectToScript("milkStore",new MilkStore(ConfigDir));
             web.CoreWebView2.WebMessageReceived += OnWebMessage;
             Log("webview ready " + web.CoreWebView2.Environment.BrowserVersionString);
@@ -146,6 +208,7 @@ public partial class MainForm : Form
             }
             if (cmd == "mcp.stdio") { await RunMcp(raw); return; }
             if (cmd == "workspace.pick" || cmd == "workspace.reset") { ChangeWorkspace(JsonEx.GetInt(raw,"id"),cmd == "workspace.reset"); return; }
+            if(cmd!=null && cmd.StartsWith("desktop.")){await DesktopAction(raw,cmd);return;}
             if (cmd == "term.send" || cmd == "term.stop") { await HandleTerminal(raw,cmd=="term.stop"); return; }
             if (cmd == "sh.run") { await HandleSh(raw); return; }
             if (cmd == "sh.kill")
@@ -299,7 +362,7 @@ public partial class MainForm : Form
                     p.Start(); p.ErrorDataReceived+=(s,e)=>{}; p.BeginErrorReadLine();
                     var job=Task.Run(()=>{
                         var input=new StreamWriter(p.StandardInput.BaseStream,new UTF8Encoding(false)){AutoFlush=true,NewLine="\n"};
-                        input.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":\"init\",\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"MilkCode\",\"version\":\"1.2.0\"}}}");
+                        input.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":\"init\",\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"MilkCode\",\"version\":\"1.3.0\"}}}");
                         string init=McpLine(p.StandardOutput,"init");
                         if(String.IsNullOrEmpty(JsonEx.RawValue(init,"result"))) throw new IOException("MCP 初始化失败");
                         input.WriteLine("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}");
@@ -455,12 +518,25 @@ public partial class MainForm : Form
     sealed class Terminal : IDisposable {
         public readonly Process Shell = new Process();
         readonly Microsoft.Win32.SafeHandles.SafeFileHandle job = CreateJobObject(IntPtr.Zero,null);
-        public void Start(string cwd) {
+        static void RequireWsl2() {
+            using(var lx=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Lxss")){
+                string id=lx==null?null:lx.GetValue("DefaultDistribution") as string;
+                if(String.IsNullOrEmpty(id))throw new IOException("未配置 WSL2 默认发行版，请先在 Windows 中安装并初始化 Linux 发行版");
+                using(var distro=lx.OpenSubKey(id)){
+                    if(distro==null||Convert.ToInt32(distro.GetValue("Version",0))!=2) throw new IOException("默认发行版不是 WSL2，请先检查 wsl -l -v");
+                }
+            }
+        }
+        public bool Linux;
+        public void Start(string cwd,bool linux=false) {
+            Linux=linux;
+            if(linux) RequireWsl2();
+            if(linux && !File.Exists(Path.Combine(Environment.SystemDirectory,"wsl.exe"))) throw new IOException("未安装 WSL2，请先配置默认 Linux 发行版");
             // x64 JOBOBJECT_EXTENDED_LIMIT_INFORMATION: KILL_ON_JOB_CLOSE.
             byte[] limits = new byte[144]; limits[17] = 0x20;
             if(IntPtr.Size!=8 || job.IsInvalid || !SetInformationJobObject(job,9,limits,limits.Length)) throw new IOException("无法建立终端进程组");
-            var oem = Encoding.GetEncoding((int)GetOEMCP(),EncoderFallback.ExceptionFallback,DecoderFallback.ReplacementFallback);
-            Shell.StartInfo = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"cmd.exe"),"/d /q") {
+            Encoding oem = linux ? (Encoding)new UTF8Encoding(false,true) : Encoding.GetEncoding((int)GetOEMCP(),EncoderFallback.ExceptionFallback,DecoderFallback.ReplacementFallback);
+            Shell.StartInfo = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,linux?"wsl.exe":"cmd.exe"),linux?"--exec /bin/sh -s":"/d /q") {
                 WorkingDirectory=cwd, UseShellExecute=false, CreateNoWindow=true, RedirectStandardInput=true, RedirectStandardOutput=true, RedirectStandardError=true, StandardOutputEncoding=oem, StandardErrorEncoding=oem };
             Shell.Start();
             if(!AssignProcessToJobObject(job,Shell.Handle)) { Shell.Kill(); throw new IOException("终端进程组绑定失败"); }
@@ -492,14 +568,15 @@ public partial class MainForm : Form
                 string line=JsonEx.GetString(raw,"line")??"";
                 if(key<=0 || line.Length>500 || Regex.IsMatch(line,@"[\p{Cc}\p{Cf}]")) throw new IOException("请输入单行命令（最多 500 字符）");
                 string cwd=t==null?ResolvePath(JsonEx.GetString(raw,"cwd")):"延续当前 Shell 目录";
-                Approve("交互终端 #"+key+"，当前用户权限，不受工作区限制。输入：\n"+line+"\n"+cwd);
+                bool linux=t==null?JsonEx.GetBool(raw,"linux"):t.Linux;
+                Approve((linux?"WSL 默认发行版 ":"CMD ")+"交互终端 #"+key+"，当前用户权限，不受工作区限制。输入：\n"+line+"\n"+cwd);
                 if(t==null) {
                     if(terminals.Count>=8) throw new IOException("最多 8 个终端");
-                    t=new Terminal(); try { t.Start(ResolvePath(cwd)); } catch { t.Dispose(); throw; }
+                    t=new Terminal(); try { t.Start(ResolvePath(cwd),linux); } catch { t.Dispose(); throw; }
                     terminals.Add(key,t); WatchTerminal(key,t);
                 }
                 try {
-                    byte[] bytes=t.Shell.StartInfo.StandardOutputEncoding.GetBytes(line+"\r\n");
+                    byte[] bytes=t.Shell.StartInfo.StandardOutputEncoding.GetBytes(line+(t.Linux?"\n":"\r\n"));
                     await t.Shell.StandardInput.BaseStream.WriteAsync(bytes,0,bytes.Length);
                     await t.Shell.StandardInput.BaseStream.FlushAsync();
                 } catch {

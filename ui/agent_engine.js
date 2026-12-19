@@ -264,15 +264,33 @@
         }
         /* ---- web ---- */
         case 'web_search': {
-          var url = ctx.searchUrl || 'https://html.duckduckgo.com/html/?q=' + encodeURIComponent(str(args.query));
+          var query = encodeURIComponent(str(args.query));
+          var template = ctx.searchUrl || 'https://html.duckduckgo.com/html/?q={q}';
+          var url = template.includes('{q}') ? template.replaceAll('{q}',query) : template + query;
           var maxr = int(args.max_results, 6, 1, 10);
           var page = await ctx.httpGet(url);
           var body = page.body || '';
+          if (page.status >= 400) return {ok:false,output:'SEARCH_HTTP_'+page.status};
           var results = [];
           var re = /<a[^>]+class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?(?:class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/a>)?/g;
           var m;
           while ((m = re.exec(body)) && results.length < maxr) {
             results.push({ title: stripTags(m[2]), url: decodeEntities(m[1]), snippet: stripTags(m[3] || '').slice(0, 240) });
+          }
+          if (!results.length) {
+            const heads=/<h[23]\b[^>]*>([\s\S]{1,4096}?)<\/h[23]>/gi;
+            while ((m=heads.exec(body)) && results.length<maxr) {
+              const inside=m[1].match(/<a\b[^>]*href=["']([^"']+)["']/i);
+              const outside=body.slice(Math.max(0,m.index-1024),m.index).match(/<a\b[^>]*href=["']([^"']+)["'][^>]*>[^<]*$/i);
+              const href=(inside||outside)?.[1]; if(!href)continue;
+              try {
+                let link=new URL(decodeEntities(href),url);
+                if(link.pathname==="/url"&&link.searchParams.has("q"))link=new URL(link.searchParams.get("q"));
+                if(!["https:","http:"].includes(link.protocol))continue;
+                const next=body.slice(heads.lastIndex,heads.lastIndex+650).split(/<h[23]\b/i)[0];
+                results.push({title:decodeEntities(stripTags(m[1])),url:link.href,snippet:decodeEntities(stripTags(next)).slice(0,240)});
+              }catch{}
+            }
           }
           if (!results.length) return { ok: true, output: trunc(stripTags(body).replace(/\s+/g, ' '), 4000) };
           return { ok: true, output: textOut(results) };
