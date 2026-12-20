@@ -26,7 +26,7 @@
   <div class="head-right">
     <select id="modelTop" aria-label="当前对话模型" class="model-top" title="当前对话使用的模型（设置页拉取后会填入全部模型）"><option value="">未选择模型</option></select><span id="modelBadge" class="badge">未选择模型</span>
     <span id="connBadge" class="badge warn">未配置</span>
-    <button id="themeBtn" class="icon-btn" title="切换主题（Alt+T）" aria-label="切换主题"><span id="themeIcon">🌙</span><span id="themeLabel">夜晚</span></button>
+    <button id="themeBtn" class="icon-btn" title="切换主题（Alt+T）" aria-label="切换主题"><span id="themeIcon" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></span><span id="themeLabel">夜晚</span></button>
   </div>
 </header>
 
@@ -55,7 +55,7 @@
       <div class="composer">
         <div class="composer-toolbar">
           <label class="secondary small">＋ 图片<input id="picture" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden></label><div id="thumbs"></div><button id="clearPictures" class="ghost small" hidden>移除图片</button>
-          <button id="toggleBench" class="secondary small" aria-controls="workbench">工作台</button><span id="modeHint" class="hint"></span>
+          <button id="toggleBench" class="secondary small" aria-controls="workbench" aria-expanded="false">工作台</button><span id="modeHint" class="hint"></span>
           <span class="spacer"></span>
           <label class="chk"><input type="checkbox" id="streamChk"> 流式输出</label>
           <button id="stopBtn" class="secondary small" style="display:none">停止</button>
@@ -67,7 +67,7 @@
         </div>
       </div>
     </div>
-    <aside id="workbench" hidden><button class="ghost small" style="float:right" onclick="document.getElementById('toggleBench').click()">收起</button><h2>任务中心</h2><button id="pauseRun" class="secondary small" hidden>暂停任务</button><details id="approvalCenter"><summary>操作审批中心</summary>
+    <aside id="workbench" hidden><div class="wb-head"><h2>任务中心</h2><button class="ghost small" type="button" onclick="document.getElementById('toggleBench').click()">收起</button></div><button id="pauseRun" class="secondary small" hidden>暂停任务</button><details id="approvalCenter"><summary>操作审批中心</summary>
 <small>文件与命令由系统弹窗确认。MCP 工具逐次审批，参数仅在本次确认时显示。</small>
 <div id="approvalPrompt" hidden><pre id="reviewArgs"></pre><button id="denyOnce">拒绝</button> <button id="allowOnce">仅允许本次</button></div>
 <pre id="auditLog" role="log">本次启动暂无记录</pre><button id="clearAudit" class="ghost small" type="button">清空审计记录</button></details>
@@ -258,13 +258,14 @@
       <h2>会话与记忆</h2><div class="row"><button id="exportData" class="secondary">导出备份</button><label class="secondary">恢复备份<input id="importData" type="file" accept=".json" hidden></label></div><p class="desc">备份不含供应商凭据。恢复会替换会话及记忆。</p><h2>外观与 MCP</h2>
       <label>主题</label>
       <div class="seg" id="themeSeg" role="group" aria-label="主题">
-        <button data-theme-set="light" class="seg-btn">☀ 白天</button>
-        <button data-theme-set="dark" class="seg-btn">🌙 夜晚</button>
-        <button data-theme-set="auto" class="seg-btn">⟳ 跟随系统</button>
+        <button data-theme-set="light" class="seg-btn"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><span>白天</span></button>
+        <button data-theme-set="dark" class="seg-btn"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><span>夜晚</span></button>
+        <button data-theme-set="auto" class="seg-btn"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span>跟随系统</span></button>
       </div>
       <div id="themeHint" class="desc"></div>
+      <label for="mcpLocal">STDIO 服务对象（command 填 EXE 绝对路径，args 为字符串数组，enabled 为 true 时启用）</label>
+      <textarea id="mcpLocal" rows="4" spellcheck="false"></textarea>
       <label for="mcpServers">MCP 服务器（每行一个：名称|URL|可选 Bearer）</label>
-      <label for="mcpLocal">STDIO 服务对象（command 填 EXE 绝对路径，args 为字符串数组，enabled 为 true 时启用）</label><textarea id="mcpLocal" rows="4" spellcheck="false"></textarea>
       <textarea id="mcpServers" rows="3" placeholder="files|http://127.0.0.1:8765/mcp|&#10;notes|http://127.0.0.1:8766/mcp|token123"></textarea>
       <div class="row">
         <label class="secondary small">导入 MCP JSON<input hidden id="mcpImport" type="file" accept=".json,application/json"></label>

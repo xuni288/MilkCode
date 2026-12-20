@@ -1871,10 +1871,12 @@ function effectiveTheme() {
   if (state.theme === 'light' || state.theme === 'dark') return state.theme;
   try { return (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark'; } catch (e) { return 'dark'; }
 }
+const THEME_SVG_DARK = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>';
+const THEME_SVG_LIGHT = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>';
 function applyTheme() {
   const eff = effectiveTheme();
   try { document.documentElement.setAttribute('data-theme', eff); } catch (e) {}
-  const ti = $('themeIcon'); if (ti) ti.textContent = eff === 'dark' ? '🌙' : '☀';
+  const ti = $('themeIcon'); if (ti) { if ('innerHTML' in ti) ti.innerHTML = eff === 'dark' ? THEME_SVG_DARK : THEME_SVG_LIGHT; else ti.textContent = eff === 'dark' ? '月' : '日'; }
   const tl = $('themeLabel'); if (tl) tl.textContent = eff === 'dark' ? '夜晚' : '白天';
   const tb = $('themeBtn'); if (tb) tb.title = '切换主题（Alt+T）· 当前：' + (eff === 'dark' ? '夜晚' : '白天');
   document.querySelectorAll('#themeSeg .seg-btn').forEach((b) => b.classList.toggle('on', b.dataset.themeSet === state.theme));

@@ -1,8 +1,8 @@
-# MilkCode Desktop 1.4.0
+# MilkCode Desktop 1.4.1
 
 面向 Windows 的 AI 对话与本地智能体工作台。界面由原生 HTML/CSS/JavaScript 构成，桌面壳使用 **C# WinForms（.NET Framework 4.6.2）+ WebView2**，无需 Node.js 运行时或前端构建步骤。
 
-**[下载 Windows x64 版](https://github.com/xuni288/MilkCode/releases/download/v1.4.0/MilkCode-1.4.0-win-x64.zip)** · [更新日志与校验文件](https://github.com/xuni288/MilkCode/releases/tag/v1.4.0) · [首次配置](#首次配置)
+**[下载 Windows x64 版](https://github.com/xuni288/MilkCode/releases/download/v1.4.1/MilkCode-1.4.1-win-x64.zip)** · [更新日志与校验文件](https://github.com/xuni288/MilkCode/releases/tag/v1.4.1) · [首次配置](#首次配置)
 
 ![深色主题下的对话首页](docs/chat.png)
 
@@ -12,6 +12,12 @@
 ![模型、外观与 MCP 设置](docs/settings.png)
 
 </details>
+
+## 1.4.1 界面重设计升级说明
+
+- **Studio v2 视觉 Token 体系**：采用 Swiss 极简精密风格重写 `studio.css`，深色为 Obsidian Slate（`#0f1115` / `#34d399`），浅色为 Crisp Swiss Paper（`#fcfcfd` / `#059669`），正文与次要文字对比度均 ≥ 4.5:1，零新增依赖与远程字体。
+- **工作台抽屉卡片化**：右侧任务中心所有折叠模块升级为独立卡片，统一输入/按钮/终端/产物/审批样式，补齐 `wb-head` flex 顶栏并修复 `#fileDialog` 等处 `--border` 未定义变量。
+- **图标与表单细节统一**：头部与设置页主题切换替换为统一线宽 SVG 图标（保留 `84×30` 胶囊与「夜晚/白天」文案），补齐 `label.secondary`（`恢复备份` / `导入 MCP JSON`）按钮外观，纠正设置页 `MCP 服务器` 与 `STDIO 服务对象` 标签顺序，去掉聊天输入框右下角原生拖拽斜纹。
 
 ## 1.4.0 正式版升级说明
 
@@ -36,7 +42,7 @@
 - 文件管理支持新建、重命名、删除文件或空目录，以及编辑 64 KiB 内 UTF-8 文本。永久删除不进回收站。
 - 最多 8 个独立 CMD 或 WSL 会话，按行输入、实时读取输出；不是全屏终端模拟器。中断会关闭该会话与子进程，切换工作区前先结束会话。
 
-Windows x64 正式版。下载 `MilkCode-1.4.0-win-x64.zip`，完整解压后启动 `MilkCodeDesktop.exe`。需 WebView2、.NET Framework 4.6.2+ 和系统 winsqlite3.dll。
+Windows x64 正式版。下载 `MilkCode-1.4.1-win-x64.zip`，完整解压后启动 `MilkCodeDesktop.exe`。需 WebView2、.NET Framework 4.6.2+ 和系统 winsqlite3.dll。
 
 **升级前请退出旧版，备份整个 `%APPDATA%\MilkCodeDesktop-Release` 目录。** 首次启动会迁移旧配置。不要同时运行新旧版本；回退需要还原原目录。DPAPI 与当前 Windows 用户绑定。
 
@@ -46,14 +52,14 @@ Windows x64 正式版。下载 `MilkCode-1.4.0-win-x64.zip`，完整解压后启
 
 三协议本地模拟服务流式与非流式共 6 项通过。未做真实付费模型验收，审批弹窗使用模拟返回值测试。
 
-可选组件无限 N 代由 [Minglink](https://github.com/Minglink/dsh-infinite-gen-n) 开发，默认关闭，受[非商业许可](https://github.com/xuni288/MilkCode/blob/v1.4.0/third_party/dsh-infinite-gen-n/LICENSE)约束。
+可选组件无限 N 代由 [Minglink](https://github.com/Minglink/dsh-infinite-gen-n) 开发，默认关闭，受[非商业许可](https://github.com/xuni288/MilkCode/blob/v1.4.1/third_party/dsh-infinite-gen-n/LICENSE)约束。
 
 ZIP SHA-256 见同名 `.sha256` 校验文件。
 
 ## 下载即用
 
-1. 打开 **[Releases · v1.4.0](https://github.com/xuni288/MilkCode/releases/tag/v1.4.0)**。
-2. 下载 `MilkCode-1.4.0-win-x64.zip` 与 `MilkCode-1.4.0-win-x64.zip.sha256`（可选校验）。
+1. 打开 **[Releases · v1.4.1](https://github.com/xuni288/MilkCode/releases/tag/v1.4.1)**。
+2. 下载 `MilkCode-1.4.1-win-x64.zip` 与 `MilkCode-1.4.1-win-x64.zip.sha256`（可选校验）。
 3. 将压缩包解压到一个可写目录，运行 `MilkCodeDesktop.exe`。
 
 发行包直接包含可执行文件、界面、内置版本/技能资料与全部运行时依赖，不需要安装 .NET SDK、Node.js 或 Python。
@@ -63,10 +69,10 @@ ZIP SHA-256 见同名 `.sha256` 校验文件。
 **校验下载**（PowerShell，在保存 zip 与 sha256 文件的下载目录运行）：
 
 ```powershell
-$expected = (Get-Content .\MilkCode-1.4.0-win-x64.zip.sha256).Split(' ')[0]
-if ((Get-FileHash .\MilkCode-1.4.0-win-x64.zip -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw 'SHA-256 校验失败' }
-Expand-Archive .\MilkCode-1.4.0-win-x64.zip -DestinationPath .\MilkCode-1.4.0
-.\MilkCode-1.4.0\MilkCodeDesktop.exe
+$expected = (Get-Content .\MilkCode-1.4.1-win-x64.zip.sha256).Split(' ')[0]
+if ((Get-FileHash .\MilkCode-1.4.1-win-x64.zip -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw 'SHA-256 校验失败' }
+Expand-Archive .\MilkCode-1.4.1-win-x64.zip -DestinationPath .\MilkCode-1.4.1
+.\MilkCode-1.4.1\MilkCodeDesktop.exe
 ```
 
 ## 功能
@@ -131,7 +137,7 @@ Get-ChildItem .\bin -Recurse -Filter MilkCodeDesktop.exe | Select-Object -Expand
 |---|---|
 | 启动提示找不到 WebView2 或初始化失败 | 安装 Evergreen WebView2 Runtime，并确认解压目录可写 |
 | 解压后双击没有界面 | 查看 `%APPDATA%\MilkCodeDesktop-Release\diag.log` 是否有 `webview ready` |
-| 设置页出现以前保存的 Base URL / 密钥 | 确认使用的是 v1.4.0 且运行的是新解压目录内的 EXE；v1.0 会读取同账户原版的 `%APPDATA%\MilkCodeDesktop\`，v1.4.0 只读取独立的 `%APPDATA%\MilkCodeDesktop-Release\` |
+| 设置页出现以前保存的 Base URL / 密钥 | 确认使用的是 v1.4.1 且运行的是新解压目录内的 EXE；v1.0 会读取同账户原版的 `%APPDATA%\MilkCodeDesktop\`，v1.4.1 只读取独立的 `%APPDATA%\MilkCodeDesktop-Release\` |
 | `拉取模型` 返回 401/403 | 检查 API Key、网关是否允许该模型名以及 `/v1/models` 方法 |
 | 界面样式或脚本缺失 | 确认 `MilkCodeDesktop.exe` 同级存在完整的 `ui\` 目录 |
 

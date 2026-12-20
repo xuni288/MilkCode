@@ -13,10 +13,10 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 
 [assembly: AssemblyTitle("MilkCode Desktop")]
-[assembly: AssemblyDescription("MilkCode Desktop 1.4.0 - OpenAI-compatible AI chat and local agent workbench")]
-[assembly: AssemblyInformationalVersion("1.4.0")]
-[assembly: AssemblyVersion("1.4.0.0")]
-[assembly: AssemblyFileVersion("1.4.0.0")]
+[assembly: AssemblyDescription("MilkCode Desktop 1.4.1 - OpenAI-compatible AI chat and local agent workbench")]
+[assembly: AssemblyInformationalVersion("1.4.1")]
+[assembly: AssemblyVersion("1.4.1.0")]
+[assembly: AssemblyFileVersion("1.4.1.0")]
 
 static class Program
 {
@@ -91,7 +91,7 @@ public partial class MainForm : Form
         menu.Items.Add("打开 MilkCode",null,(s,e)=>RestoreDesktop());
         menu.Items.Add("显示 / 隐藏悬浮助手",null,(s,e)=>SetBubble(bubble==null||!bubble.Visible));
         menu.Items.Add("退出",null,(s,e)=>Close());
-        tray=new NotifyIcon { Icon=System.Drawing.SystemIcons.Application,Text="MilkCode Desktop 1.4.0",ContextMenuStrip=menu,Visible=true };
+        tray=new NotifyIcon { Icon=System.Drawing.SystemIcons.Application,Text="MilkCode Desktop 1.4.1",ContextMenuStrip=menu,Visible=true };
         tray.DoubleClick+=(s,e)=>RestoreDesktop(); tray.BalloonTipClicked+=(s,e)=>RestoreDesktop();
         Resize+=(s,e)=>{if(hideOnMinimize && WindowState==FormWindowState.Minimized) Hide();};
         pulse=new System.Windows.Forms.Timer {Interval=5000};
@@ -368,7 +368,7 @@ public partial class MainForm : Form
                     p.Start(); p.ErrorDataReceived+=(s,e)=>{}; p.BeginErrorReadLine();
                     var job=Task.Run(()=>{
                         var input=new StreamWriter(p.StandardInput.BaseStream,new UTF8Encoding(false)){AutoFlush=true,NewLine="\n"};
-                        input.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":\"init\",\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"MilkCode\",\"version\":\"1.4.0\"}}}");
+                        input.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":\"init\",\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"MilkCode\",\"version\":\"1.4.1\"}}}");
                         string init=McpLine(p.StandardOutput,"init");
                         if(String.IsNullOrEmpty(JsonEx.RawValue(init,"result"))) throw new IOException("MCP 初始化失败");
                         input.WriteLine("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}");
@@ -1111,7 +1111,7 @@ public partial class MainForm : Form
         }
         catch { micOk = false; }
         return "{\"type\":\"hostResult\",\"id\":" + id
-            + ",\"version\":\"1.4.0\""
+            + ",\"version\":\"1.4.1\""
             + ",\"webview\":" + JsonEx.Quote(wv)
             + ",\"sqlite\":" + (sqliteOk ? "true" : "false")
             + ",\"workspace\":" + JsonEx.Quote(WorkspaceDir)
