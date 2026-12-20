@@ -38,10 +38,12 @@ if (typeof window !== 'undefined') {
 }
 const DEFAULTS = {
   roles: [],flows: [],desktop: {},
+  localDocs: [],disabledDocs: [],artifacts: [],auditHistory: [],autoCompactSummary: true,
   providers: [],activeProvider:0,protocol:"chat",windowSize:32000,vision:false,
   base: '',
   key: '',
   model: '',
+  manualModel: '',
   models: [],
   sys: '你是一个乐于助人的 AI 助手。',
   memory: '',
@@ -73,6 +75,29 @@ function normalize() {
   state.sys = state.sys == null ? '' : (typeof state.sys === 'string' ? state.sys : String(state.sys));
   state.memory = state.memory == null ? '' : (typeof state.memory === 'string' ? state.memory : String(state.memory));
   state.searchUrl = state.searchUrl == null ? '' : (typeof state.searchUrl === 'string' ? state.searchUrl : String(state.searchUrl));
+  state.autoCompactSummary = state.autoCompactSummary !== false;
+  state.localDocs = Array.isArray(state.localDocs) ? state.localDocs.filter(isPlainObject).slice(0, 64).map((d) => ({
+    id: String(d.id || '').trim(),
+    name: String(d.name || '').trim().slice(0, 64),
+    desc: d.desc == null ? '' : String(d.desc).trim().slice(0, 200),
+    text: typeof d.text === 'string' ? d.text : '',
+    source: d.source == null ? '' : String(d.source).slice(0, 300),
+    sha256: d.sha256 == null ? '' : String(d.sha256).slice(0, 64),
+    files: isPlainObject(d.files) ? Object.fromEntries(Object.entries(d.files).filter(([k, v]) => isValidSkillResourcePath(k) && typeof v === 'string' && v.length <= 131072)) : {}
+  })).filter((d) => d.id && d.name && d.text.trim()) : [];
+  state.disabledDocs = Array.isArray(state.disabledDocs) ? [...new Set(state.disabledDocs.filter((x) => typeof x === 'string' && x.trim()))] : [];
+  state.artifacts = Array.isArray(state.artifacts) ? state.artifacts.filter(isPlainObject).slice(0, 120).map((a) => ({
+    id: String(a.id || ''),
+    chatId: String(a.chatId || ''),
+    chatTitle: String(a.chatTitle || '').slice(0, 48),
+    workspace: String(a.workspace || ''),
+    path: String(a.path || '').slice(0, 260),
+    kind: ['file', 'screenshot', 'snippet'].includes(a.kind) ? a.kind : 'file',
+    bytes: Math.max(0, parseInt(a.bytes, 10) || 0),
+    missing: !!a.missing,
+    updatedAt: Number(a.updatedAt) || 0
+  })).filter((a) => a.path) : [];
+  state.auditHistory = Array.isArray(state.auditHistory) ? state.auditHistory.filter((x) => typeof x === 'string' && x.trim()).slice(0, 200) : [];
   state.stream = state.stream !== false && state.stream !== 'false';
   if (!isPlainObject(state.breaker)) state.breaker = defaultCopy('breaker');
   /* frost-v4 was the pre-V5 default and measures strictly weaker than the V5 text on every prompt
@@ -101,12 +126,21 @@ function normalize() {
   if (!Array.isArray(state.models)) state.models = [];
   state.models = [...new Set(state.models.map((x) => (typeof x === 'string' ? x.trim() : '')).filter(Boolean))];
   state.model = state.model == null ? '' : (typeof state.model === 'string' ? state.model.trim() : String(state.model));
+  state.manualModel = typeof state.manualModel === 'string' ? state.manualModel.trim() : '';
   let n = parseInt(state.breaker.interval, 10);
   if (!n || n < 1) n = 1; if (n > 64) n = 64;
   state.breaker.interval = n;
   if (!Array.isArray(state.chats)) state.chats = [];
-  state.chats = state.chats.filter(isPlainObject);
-  state.chats.forEach((c) => {
+  const nowTs = Date.now(), TRASH_TTL = 30 * 86400 * 1000;
+  state.chats = state.chats.filter(isPlainObject).filter((c) => !(c.status === 'trash' && Number(c.deletedAt) > 0 && (nowTs - Number(c.deletedAt) > TRASH_TTL)));
+  state.chats.forEach((c, idx) => {
+    if (typeof c.id !== 'string' || !c.id.trim()) c.id = 'chat-' + (Number(c.created) || nowTs) + '-' + idx;
+    c.status = ['active', 'archived', 'trash'].indexOf(c.status) >= 0 ? c.status : 'active';
+    c.deletedAt = c.status === 'trash' ? (Number(c.deletedAt) > 0 ? Number(c.deletedAt) : nowTs) : 0;
+    c.tags = Array.isArray(c.tags) ? [...new Set(c.tags.map((t) => String(t == null ? '' : t).trim().replace(/^#+/, '').slice(0, 24)).filter(Boolean))].slice(0, 8) : [];
+    if (isPlainObject(c.contextSummary) && typeof c.contextSummary.text === 'string' && c.contextSummary.text.trim()) {
+      c.contextSummary = { upto: Math.max(0, parseInt(c.contextSummary.upto, 10) || 0), text: c.contextSummary.text.slice(0, 3600), updatedAt: Number(c.contextSummary.updatedAt) || 0 };
+    } else c.contextSummary = null;
     if (!Array.isArray(c.messages)) c.messages = [];
     c.messages = c.messages.filter(isPlainObject);
     c.messages.forEach((m) => {
@@ -114,6 +148,7 @@ function normalize() {
         if (m.content == null) m.content = '';
         else if (typeof m.content !== 'string') { try { m.content = typeof m.content === 'object' ? JSON.stringify(m.content) : String(m.content); } catch (e) { m.content = ''; } }
       }
+      m.favorited = !!m.favorited;
     });
     if (typeof c.title !== 'string') c.title = c.title == null ? '' : String(c.title);
     c.roleplay = !!c.roleplay;
@@ -168,8 +203,8 @@ function post(o) {
 /* Message dispatch: milkOnHostMessage receives every host frame through the listener above. */
 
 /* HTTP through the .NET host (HttpWebRequest) so no CORS applies inside the WebView */
-async function modelRequest(body,onEvent){
-  const {p,wire}=Phase.prepare(body);
+async function modelRequest(body,onEvent,chat){
+  const {p,wire}=Phase.prepare(body,chat);
   const path=p==="chat"?"/v1/chat/completions":p==="responses"?"/v1/responses":"/v1/messages";
   const parser=onEvent&&p!=="chat"?MilkWire.parser(onEvent):null;
   const result=onEvent?await callApiStream(path,wire,null,m=>{if(parser){if(m.packet)parser.packet(m.packet)}else{Phase.usage(m.usage);onEvent(m)}},!!parser):await callApi(path,wire,null);
@@ -245,28 +280,172 @@ function showTab(name) {
 }
 
 /* ---------------- chat ---------------- */
+let chatViewFilter = 'active';
+let chatTagFilter = '';
+
 function currentChat() { return state.chats[state.cur]; }
 
+function pickFallbackChatIndex(allowNonActive) {
+  const act = state.chats.findIndex((c) => (c.status || 'active') === 'active');
+  if (act >= 0) return act;
+  if (allowNonActive) {
+    const nonTrash = state.chats.findIndex((c) => c.status !== 'trash');
+    return nonTrash >= 0 ? nonTrash : -1;
+  }
+  return -1;
+}
+
 function newChat() {
-  state.chats.unshift({ title: '新会话', messages: [], created: Date.now() });
+  chatViewFilter = 'active';
+  syncChatFilterButtons();
+  state.chats.unshift({ id: 'chat-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7), title: '新会话', status: 'active', deletedAt: 0, tags: [], contextSummary: null, messages: [], created: Date.now() });
   state.cur = 0;
   saveState();
   renderChat();
 }
 
-function selectChat(i) { state.cur = i; saveState(); renderChat(); }
+function selectChat(i, jumpMsgIdx) {
+  if (!Number.isInteger(i) || i < 0 || i >= state.chats.length) return;
+  state.cur = i;
+  saveState();
+  renderChat();
+  if (Number.isInteger(jumpMsgIdx) && jumpMsgIdx >= 0) {
+    const box = $('messages');
+    const target = box && box.children && box.children[jumpMsgIdx];
+    if (target) {
+      try { target.scrollIntoView({ block: 'center' }); } catch (e) {}
+      if (target.classList) { target.classList.add('jump-flash'); setTimeout(() => { try { target.classList.remove('jump-flash'); } catch (e) {} }, 1600); }
+    }
+  }
+}
 
 function deleteChat(i, ev) {
-  if (ev) ev.stopPropagation();
-  state.chats.splice(i, 1);
-  if (state.cur >= state.chats.length) state.cur = Math.max(0, state.chats.length - 1);
+  if (ev && ev.stopPropagation) ev.stopPropagation();
+  if (!Number.isInteger(i) || i < 0 || i >= state.chats.length) return;
+  const ch = state.chats[i];
+  if (ch && ch.status !== 'trash') {
+    ch.status = 'trash';
+    ch.deletedAt = Date.now();
+    if (state.cur === i) state.cur = pickFallbackChatIndex();
+  } else {
+    state.chats.splice(i, 1);
+    if (state.cur >= state.chats.length) state.cur = Math.max(0, state.chats.length - 1);
+  }
+  saveState();
+  renderChat();
+}
+
+function restoreChat(i, ev) {
+  if (ev && ev.stopPropagation) ev.stopPropagation();
+  if (!Number.isInteger(i) || i < 0 || i >= state.chats.length) return;
+  state.chats[i].status = 'active';
+  state.chats[i].deletedAt = 0;
+  state.cur = i;
+  saveState();
+  renderChat();
+}
+
+function toggleArchiveChat(i, ev) {
+  if (ev && ev.stopPropagation) ev.stopPropagation();
+  if (!Number.isInteger(i) || i < 0 || i >= state.chats.length) return;
+  const ch = state.chats[i];
+  if (ch.status === 'trash') return;
+  ch.status = ch.status === 'archived' ? 'active' : 'archived';
+  if (ch.status === 'archived' && state.cur === i && chatViewFilter === 'active') state.cur = pickFallbackChatIndex(false);
+  saveState();
+  renderChat();
+}
+
+function setChatTags(i, rawTags) {
+  if (!Number.isInteger(i) || i < 0 || i >= state.chats.length) return;
+  const list = Array.isArray(rawTags) ? rawTags : String(rawTags == null ? '' : rawTags).split(/[,，\s]+/);
+  state.chats[i].tags = [...new Set(list.map((t) => String(t || '').trim().replace(/^#+/, '').slice(0, 24)).filter(Boolean))].slice(0, 8);
+  if (chatTagFilter && !state.chats.some((c) => c.status !== 'trash' && (c.tags || []).indexOf(chatTagFilter) >= 0)) chatTagFilter = '';
+  saveState();
+  renderHistory();
+}
+
+function editChatTags(i, ev) {
+  if (ev && ev.stopPropagation) ev.stopPropagation();
+  if (!Number.isInteger(i) || i < 0 || i >= state.chats.length) return;
+  const cur = (state.chats[i].tags || []).join(', ');
+  const next = typeof prompt === 'function' ? prompt('设置会话标签（逗号或空格分隔，最多 8 个）：', cur) : null;
+  if (next == null) return;
+  setChatTags(i, next);
+}
+
+function toggleFavoriteMsg(chat, msg) {
+  if (!chat || !msg) return;
+  msg.favorited = !msg.favorited;
   saveState();
   renderChat();
 }
 
 function clearChats() {
   if (!state.chats.length) return;
-  state.chats = []; state.cur = 0; saveState(); renderChat();
+  if (chatViewFilter === 'trash') {
+    state.chats = state.chats.filter((c) => c.status !== 'trash');
+  } else {
+    const ts = Date.now();
+    state.chats.forEach((c) => { if (c.status !== 'trash') { c.status = 'trash'; c.deletedAt = ts; } });
+  }
+  state.cur = pickFallbackChatIndex(true);
+  if (state.cur < 0) state.cur = 0;
+  saveState();
+  renderChat();
+}
+
+function syncChatFilterButtons() {
+  const wrap = $('chatFilters');
+  if (wrap && wrap.querySelectorAll) {
+    wrap.querySelectorAll('button[data-cfilter]').forEach((b) => b.classList.toggle('on', b.dataset.cfilter === chatViewFilter));
+  }
+  const clr = $('clearChats');
+  if (clr) clr.textContent = chatViewFilter === 'trash' ? '清空回收站' : '移入回收站（全部）';
+}
+
+function searchChatsIndex(rawQuery, filterMode, tagFilter) {
+  const q = String(rawQuery || '').trim().toLowerCase();
+  const terms = q ? q.split(/\s+/).filter(Boolean) : [];
+  const out = [];
+  state.chats.forEach((ch, i) => {
+    const st = ch.status || 'active';
+    const tags = Array.isArray(ch.tags) ? ch.tags : [];
+    const favIdx = (ch.messages || []).findIndex((m) => m && m.favorited);
+    if (filterMode === 'trash') { if (st !== 'trash') return; }
+    else if (filterMode === 'archived') { if (st !== 'archived') return; }
+    else if (filterMode === 'fav') { if (st === 'trash' || favIdx < 0) return; }
+    else if (!terms.length) { if (st !== 'active') return; }
+    else { if (st === 'trash') return; }
+    if (tagFilter && tags.indexOf(tagFilter) < 0) return;
+
+    let matchMsgIdx = filterMode === 'fav' ? favIdx : -1;
+    let snippet = '';
+    if (terms.length) {
+      const titleLow = String(ch.title || '').toLowerCase();
+      const tagLow = tags.join(' ').toLowerCase();
+      const msgs = ch.messages || [];
+      const corpusLow = titleLow + '\n' + tagLow + '\n' + msgs.map((m) => String((m && m.content) || '').toLowerCase()).join('\n');
+      if (!terms.every((t) => corpusLow.indexOf(t) >= 0)) return;
+      let msgHit = -1;
+      for (let mi = 0; mi < msgs.length; mi++) {
+        const mc = String((msgs[mi] && msgs[mi].content) || '');
+        const low = mc.toLowerCase();
+        const hitTerm = terms.find((t) => low.indexOf(t) >= 0);
+        if (hitTerm) {
+          msgHit = mi;
+          const pos = Math.max(0, low.indexOf(hitTerm) - 14);
+          snippet = (pos > 0 ? '…' : '') + mc.slice(pos, pos + 54).replace(/\s+/g, ' ');
+          break;
+        }
+      }
+      if (msgHit >= 0) matchMsgIdx = msgHit;
+    } else if (filterMode === 'fav' && favIdx >= 0) {
+      snippet = '★ ' + String((ch.messages[favIdx] && ch.messages[favIdx].content) || '').slice(0, 48).replace(/\s+/g, ' ');
+    }
+    out.push({ index: i, chat: ch, matchMsgIdx, snippet });
+  });
+  return out;
 }
 
 let queuedPaint = null;
@@ -279,28 +458,75 @@ function renderChat() {
   const box = $('messages');
   box.innerHTML = '';
   const c = currentChat();
-  if (!c || !c.messages.length) {
+  if (!c || c.status === 'trash' && chatViewFilter !== 'trash' || !c.messages.length) {
     renderEmptyChat();
   } else {
-    c.messages.forEach((m) => box.appendChild(renderMsg(m)));
+    c.messages.forEach((m, idx) => box.appendChild(renderMsg(m, c, idx)));
   }
   renderHistory();
   box.scrollTop = box.scrollHeight;
   updateBadges();
 }
+function renderTagBar() {
+  const bar = $('chatTagBar');
+  if (!bar) return;
+  const counts = {};
+  state.chats.forEach((c) => {
+    if (c.status === 'trash') return;
+    (c.tags || []).forEach((t) => { counts[t] = (counts[t] || 0) + 1; });
+  });
+  const tags = Object.keys(counts).sort();
+  bar.innerHTML = '';
+  bar.hidden = !tags.length;
+  tags.forEach((t) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chat-tag' + (chatTagFilter === t ? ' on' : '');
+    b.textContent = '#' + t + ' (' + counts[t] + ')';
+    b.onclick = () => { chatTagFilter = chatTagFilter === t ? '' : t; renderHistory(); };
+    bar.appendChild(b);
+  });
+}
 function renderHistory(){
+  syncChatFilterButtons();
+  renderTagBar();
   const list = $('chats');
   list.innerHTML = '';
-  state.chats.forEach((ch, i) => {
-    const q=$("chatSearch")?.value?.trim().toLowerCase();if(q&&!ch.title.toLowerCase().includes(q)&&!ch.messages.some(m=>String(m.content).toLowerCase().includes(q)))return;
+  const q = $('chatSearch')?.value || '';
+  const matches = searchChatsIndex(q, chatViewFilter, chatTagFilter);
+  matches.forEach(({ index: i, chat: ch, matchMsgIdx, snippet }) => {
     const item = document.createElement('div');
     item.className = 'chat-item' + (i === state.cur ? ' on' : '');
-    const t = document.createElement('span'); t.className = 'ci-title'; t.textContent = ch.title || ('会话 ' + (i + 1));
+    const t = document.createElement('span'); t.className = 'ci-title';
+    t.textContent = (ch.status === 'archived' ? '[归档] ' : '') + (ch.title || ('会话 ' + (i + 1)));
+    item.appendChild(t);
+
+    const acts = document.createElement('span'); acts.className = 'ci-actions';
+    if (ch.status === 'trash') {
+      const rst = document.createElement('span'); rst.className = 'ci-act'; rst.textContent = '↺'; rst.title = '从回收站恢复';
+      rst.onclick = (e) => restoreChat(i, e);
+      acts.appendChild(rst);
+    } else {
+      const tg = document.createElement('span'); tg.className = 'ci-act'; tg.textContent = '#'; tg.title = '编辑标签';
+      tg.onclick = (e) => editChatTags(i, e);
+      const ar = document.createElement('span'); ar.className = 'ci-act'; ar.textContent = ch.status === 'archived' ? '取消归档' : '归档';
+      ar.title = ch.status === 'archived' ? '移回活跃列表' : '归档此会话';
+      ar.onclick = (e) => toggleArchiveChat(i, e);
+      acts.appendChild(tg); acts.appendChild(ar);
+    }
     const x = document.createElement('span'); x.className = 'ci-del'; x.textContent = '×';
-    x.title = '删除会话';
+    x.title = ch.status === 'trash' ? '彻底删除（不可恢复）' : '移入回收站（保留 30 天）';
     x.onclick = (e) => deleteChat(i, e);
-    item.appendChild(t); item.appendChild(x);
-    item.onclick = () => selectChat(i);
+    acts.appendChild(x);
+    item.appendChild(acts);
+
+    const tagLine = (ch.tags && ch.tags.length) ? ch.tags.map((k) => '#' + k).join(' ') : '';
+    const subText = [tagLine, snippet].filter(Boolean).join(' · ');
+    if (subText) {
+      const sub = document.createElement('div'); sub.className = 'ci-sub'; sub.textContent = subText;
+      item.appendChild(sub);
+    }
+    item.onclick = () => selectChat(i, matchMsgIdx);
     list.appendChild(item);
   });
 }
@@ -337,9 +563,10 @@ function renderMarkdown(raw) {
 }
 
 const markdownCache = new WeakMap();
-function renderMsg(m) {
+function renderMsg(m, ownerChat, msgIdx) {
   const d = document.createElement('div');
   d.className = 'msg ' + (m.role || 'assistant') + (m.error ? ' error' : '');
+  if (typeof msgIdx === 'number') d.dataset.msgIdx = String(msgIdx);
   const bubble = document.createElement('div'); bubble.className = 'msg-bubble';
   if (m.reasoning) {
     const rd = document.createElement('details'); rd.className = 'reasoning-details';
@@ -398,6 +625,16 @@ function renderMsg(m) {
   if (m.meta) {
     const meta = document.createElement('div'); meta.className = 'meta'; meta.textContent = m.meta;
     d.appendChild(meta);
+  }
+  if ((m.role === 'user' || m.role === 'assistant') && !m.error && m.content) {
+    const fav = document.createElement('button');
+    fav.type = 'button';
+    fav.className = 'msg-fav' + (m.favorited ? ' on' : '');
+    fav.title = m.favorited ? '取消收藏此消息' : '收藏此消息';
+    if (fav.setAttribute) fav.setAttribute('aria-label', fav.title);
+    fav.textContent = m.favorited ? '★ 已收藏' : '☆ 收藏';
+    fav.onclick = () => toggleFavoriteMsg(ownerChat || currentChat(), m);
+    d.appendChild(fav);
   }
   return d;
 }
@@ -585,10 +822,161 @@ function buildSystemMessages(round, chatMessages) {
 /* ---------------- skills ---------------- */
 let skillFilter = { cat: 'all', q: '' };
 let skillsInit = false;
+let editingSkillId = null;
+let pendingSkillMeta = null;
+
+function isValidSkillResourcePath(rel) {
+  if (typeof rel !== 'string') return false;
+  const s = rel.trim();
+  if (!s || s.length > 160 || s.indexOf('\\') >= 0 || s.startsWith('/') || s.indexOf(':') >= 0 || /[\x00-\x1f]/.test(s)) return false;
+  const segs = s.split('/');
+  if (segs.some((seg) => !seg || seg === '.' || seg === '..')) return false;
+  if (s.toUpperCase() === 'SKILL.MD') return false;
+  return /\.(md|txt|json|ya?ml|toml|csv|xml)$/i.test(s);
+}
+
+function skillHashHex(text) {
+  if (window.MC && typeof MC.sha256 === 'function') return MC.sha256(String(text || ''));
+  let h = 2166136261 >>> 0;
+  const s = String(text || '');
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+  return h.toString(16).padStart(8, '0');
+}
+
+function parseFrontmatterMeta(md) {
+  const m = /^---\r?\n([\s\S]{1,1200}?)\r?\n---/.exec(String(md || ''));
+  if (!m) return {};
+  const nm = /^name:\s*(.+)$/m.exec(m[1]);
+  const ds = /^description:\s*(.+)$/m.exec(m[1]);
+  return {
+    name: nm ? nm[1].trim().replace(/^["']|["']$/g, '').slice(0, 64) : '',
+    desc: ds ? ds[1].trim().replace(/^["']|["']$/g, '').slice(0, 200) : ''
+  };
+}
+
+function parseGitHubSkillUrl(input) {
+  const raw = String(input || '').trim();
+  if (!raw) throw Error('请输入 GitHub 技能地址');
+  let u;
+  try { u = new URL(raw); } catch (e) { throw Error('URL 格式无效'); }
+  if (u.protocol !== 'https:' || u.username || u.password) throw Error('仅支持无凭据的 HTTPS GitHub 地址');
+  const host = u.hostname.toLowerCase();
+  const segs = u.pathname.split('/').filter(Boolean);
+  if (host === 'raw.githubusercontent.com') {
+    if (segs.length < 4 || !/\.md$/i.test(segs[segs.length - 1])) throw Error('raw 地址需指向具体 .md 技能文件');
+    return { candidates: [u.href], repoLabel: segs[0] + '/' + segs[1], suggestedName: segs.length > 4 ? segs[segs.length - 2] : segs[1] };
+  }
+  if (host !== 'github.com') throw Error('仅允许从 github.com 或 raw.githubusercontent.com 拉取技能');
+  if (segs.length < 2) throw Error('请输入完整的 github.com/<owner>/<repo> 地址');
+  const owner = segs[0], repo = segs[1].replace(/\.git$/i, '');
+  if (segs[2] === 'blob' && segs.length >= 5) {
+    const ref = segs[3], rest = segs.slice(4).join('/');
+    const fileUrl = /\.md$/i.test(rest) ? `https://raw.githubusercontent.com/${owner}/${repo}/${ref}/${rest}` : `https://raw.githubusercontent.com/${owner}/${repo}/${ref}/${rest.replace(/\/+$/, '')}/SKILL.md`;
+    const folder = rest.replace(/\/?SKILL\.md$/i, '').split('/').filter(Boolean).pop() || repo;
+    return { candidates: [fileUrl], repoLabel: `${owner}/${repo}`, suggestedName: folder };
+  }
+  if (segs[2] === 'tree' && segs.length >= 4) {
+    const ref = segs[3], dir = segs.slice(4).join('/').replace(/\/+$/, '');
+    const target = dir ? `${dir}/SKILL.md` : 'SKILL.md';
+    const folder = dir ? dir.split('/').pop() : repo;
+    return { candidates: [`https://raw.githubusercontent.com/${owner}/${repo}/${ref}/${target}`], repoLabel: `${owner}/${repo}`, suggestedName: folder };
+  }
+  if (segs.length === 2) {
+    return {
+      candidates: [`https://raw.githubusercontent.com/${owner}/${repo}/main/SKILL.md`, `https://raw.githubusercontent.com/${owner}/${repo}/master/SKILL.md`],
+      repoLabel: `${owner}/${repo}`,
+      suggestedName: repo
+    };
+  }
+  throw Error('不支持的 GitHub 路径格式，请提供仓库根、tree 子目录或 SKILL.md 链接');
+}
+
+async function inspectGitHubSkill(urlInput) {
+  const parsed = parseGitHubSkillUrl(urlInput);
+  let lastStatus = 0;
+  for (const rawUrl of parsed.candidates) {
+    const r = await callApiRaw('GET', rawUrl);
+    lastStatus = r && r.status;
+    if (!r || r.status < 200 || r.status >= 300) continue;
+    const text = String(r.body || '');
+    if (!text.trim() || text.indexOf('\0') >= 0) throw Error('远端 SKILL.md 为空或包含二进制字节');
+    const bytes = new Blob([text]).size;
+    if (bytes > 131072) throw Error('远端 SKILL.md 超过 128 KiB 上限');
+    const fm = parseFrontmatterMeta(text);
+    const sha256 = skillHashHex(text);
+    return {
+      name: (fm.name || parsed.suggestedName || 'github-skill').slice(0, 64),
+      desc: (fm.desc || ('来自 GitHub ' + parsed.repoLabel)).slice(0, 200),
+      text,
+      source: rawUrl,
+      sha256,
+      bytes
+    };
+  }
+  throw Error('未找到远端 SKILL.md（HTTP ' + (lastStatus || 0) + '）');
+}
+
+function buildSkillPackage(doc) {
+  if (!doc || !doc.name || !doc.text) throw Error('无效的技能条目');
+  const files = {};
+  if (isPlainObject(doc.files)) {
+    for (const [k, v] of Object.entries(doc.files)) {
+      if (!isValidSkillResourcePath(k)) throw Error('非法附属资源路径：' + k);
+      if (typeof v !== 'string' || new Blob([v]).size > 131072 || v.indexOf('\0') >= 0) throw Error('附属资源内容无效：' + k);
+      files[k] = v;
+    }
+  }
+  return {
+    format: 'milk-skill-1',
+    name: String(doc.name).trim().slice(0, 64),
+    desc: String(doc.desc || '').trim().slice(0, 200),
+    text: doc.text,
+    files,
+    source: String(doc.source || 'local').slice(0, 300),
+    sha256: skillHashHex(doc.text)
+  };
+}
+
+function validateSkillPackage(pkg) {
+  if (!isPlainObject(pkg) || pkg.format !== 'milk-skill-1') throw Error('不是有效的 milk-skill-1 技能包');
+  const name = String(pkg.name || '').trim();
+  const text = typeof pkg.text === 'string' ? pkg.text : '';
+  if (!name || name.length > 64 || /[\x00-\x1f]/.test(name)) throw Error('技能包名称无效');
+  if (!text.trim() || text.indexOf('\0') >= 0 || new Blob([text]).size > 131072) throw Error('技能包 SKILL.md 内容无效或超过 128 KiB');
+  if (pkg.sha256 && String(pkg.sha256) !== skillHashHex(text)) throw Error('技能包 SHA-256 校验失败，内容可能被篡改');
+  const files = {};
+  if (pkg.files != null) {
+    if (!isPlainObject(pkg.files)) throw Error('技能包 files 字段必须是对象');
+    const entries = Object.entries(pkg.files);
+    if (entries.length > 16) throw Error('单个技能附属资源最多 16 个文件');
+    for (const [k, v] of entries) {
+      if (!isValidSkillResourcePath(k)) throw Error('拒绝不安全的资源路径：' + k);
+      if (typeof v !== 'string' || v.indexOf('\0') >= 0 || new Blob([v]).size > 131072) throw Error('附属资源无效：' + k);
+      files[k] = v;
+    }
+  }
+  return { name, desc: String(pkg.desc || '').trim().slice(0, 200), text, files, source: String(pkg.source || 'package').slice(0, 300), sha256: skillHashHex(text) };
+}
 
 function skillDocs() { return Array.isArray(state.localDocs) ? state.localDocs : []; }
-function allSkills() { return (window.__MILK_SKILLS__ || []).concat(skillDocs().map(d=>({id:d.id,name:d.name,cat:"我的技能",kind:"doc",rel:d.id+"/SKILL.md",size:new Blob([d.text]).size,local:true}))); }
-function allPages() { return Object.assign({},window.__MILK_PAGES__,Object.fromEntries(skillDocs().map(d=>[d.id+"/SKILL.md",d.text]))); }
+function allSkills() {
+  const locals = [];
+  skillDocs().forEach((d) => {
+    locals.push({ id: d.id, name: d.name, desc: d.desc || (d.source ? '来源：' + d.source : ''), cat: '我的技能', kind: 'doc', rel: d.id + '/SKILL.md', size: new Blob([d.text]).size, local: true, source: d.source || '' });
+    Object.entries(d.files || {}).forEach(([k, v]) => {
+      if (isValidSkillResourcePath(k)) locals.push({ id: d.id + '/' + k.replace(/\.md$/i, ''), name: d.name + ' / ' + k, desc: '附属资源', cat: '我的技能', kind: 'doc', rel: d.id + '/' + k, size: new Blob([v]).size, local: true, parentId: d.id });
+    });
+  });
+  return (window.__MILK_SKILLS__ || []).concat(locals);
+}
+function allPages() {
+  const extra = {};
+  skillDocs().forEach((d) => {
+    extra[d.id + '/SKILL.md'] = d.text;
+    Object.entries(d.files || {}).forEach(([k, v]) => { if (isValidSkillResourcePath(k)) extra[d.id + '/' + k] = v; });
+  });
+  return Object.assign({}, window.__MILK_PAGES__, extra);
+}
 function skillEnabled(path) { return !(state.disabledDocs || []).includes(path); }
 function storeDocs(docs,disabled) {
   const old = [state.localDocs,state.disabledDocs];
@@ -596,24 +984,101 @@ function storeDocs(docs,disabled) {
   if (!saveState()) { [state.localDocs,state.disabledDocs] = old; throw Error("技能保存失败"); }
   renderSkillHeader(); renderSkillSide();
 }
+function openSkillDialog(mode, doc) {
+  const dlg = $('skillDialog');
+  if (!dlg) return;
+  editingSkillId = doc ? doc.id : null;
+  pendingSkillMeta = doc ? { source: doc.source || 'local', files: doc.files || {} } : { source: mode === 'github' ? '' : 'local', files: {} };
+  $('skillDlgTitle').textContent = mode === 'github' ? '从 GitHub 审查并导入技能' : (doc ? '编辑本地技能' : '新建本地技能');
+  if ($('skillGithubRow')) $('skillGithubRow').hidden = mode !== 'github';
+  if ($('skillGhUrl')) $('skillGhUrl').value = '';
+  if ($('skillInspectMeta')) $('skillInspectMeta').textContent = mode === 'github' ? '输入 GitHub 链接后点击「拉取审查」，核对正文与 SHA-256 后才会安装到本地。' : '';
+  $('skillDlgName').value = doc ? doc.name : '';
+  $('skillDlgDesc').value = doc ? (doc.desc || '') : '';
+  $('skillDlgBody').value = doc ? doc.text : '';
+  $('skillDlgSave').textContent = doc ? '保存修改' : '保存技能（默认停用）';
+  $('skillDlgErr').textContent = '';
+  if (typeof dlg.showModal === 'function') dlg.showModal(); else dlg.hidden = false;
+}
+function closeSkillDialog() {
+  const dlg = $('skillDialog');
+  editingSkillId = null; pendingSkillMeta = null;
+  if (!dlg) return;
+  if (typeof dlg.close === 'function' && dlg.open) dlg.close(); else dlg.hidden = true;
+}
+function saveSkillDialog() {
+  try {
+    const name = ($('skillDlgName').value || '').trim();
+    const desc = ($('skillDlgDesc').value || '').trim().slice(0, 200);
+    const text = $('skillDlgBody').value || '';
+    if (!name || name.length > 64 || /[\x00-\x1f]/.test(name)) throw Error('请填写 1–64 字符的有效技能名称');
+    if (!text.trim() || text.indexOf('\0') >= 0 || new Blob([text]).size > 131072) throw Error('SKILL.md 正文不能为空且不能超过 128 KiB');
+    const docs = skillDocs().slice();
+    if (docs.some((d) => d.name === name && d.id !== editingSkillId)) throw Error('已存在同名本地技能：' + name);
+    const sha256 = skillHashHex(text);
+    if (editingSkillId) {
+      const idx = docs.findIndex((d) => d.id === editingSkillId);
+      if (idx < 0) throw Error('未找到待编辑的技能');
+      docs[idx] = Object.assign({}, docs[idx], { name, desc, text, sha256 });
+      storeDocs(docs, state.disabledDocs || []);
+      closeSkillDialog();
+      selectSkill(allSkills().find((s) => s.id === editingSkillId));
+    } else {
+      if (docs.length >= 64) throw Error('本地自定义技能最多 64 条');
+      const id = 'local-' + (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : (Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8)));
+      const entry = { id, name, desc, text, sha256, source: (pendingSkillMeta && pendingSkillMeta.source) || 'local', files: (pendingSkillMeta && pendingSkillMeta.files) || {} };
+      storeDocs([...docs, entry], (state.disabledDocs || []).concat(id + '/SKILL.md'));
+      closeSkillDialog();
+      skillFilter = { cat: '我的技能', q: '', sel: id };
+      if ($('skillSearch')) $('skillSearch').value = '';
+      renderSkillSide();
+      selectSkill(allSkills().find((s) => s.id === id));
+    }
+  } catch (err) {
+    if ($('skillDlgErr')) $('skillDlgErr').textContent = err.message || String(err);
+  }
+}
+function exportLocalSkill(doc) {
+  try {
+    const pkg = buildSkillPackage(doc);
+    const text = JSON.stringify(pkg, null, 2);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+    a.download = pkg.name.replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]+/g, '_') + '.milk-skill.json';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    $('skillMeta').textContent = '已导出技能包：' + pkg.name + '（SHA-256 ' + pkg.sha256.slice(0, 12) + '）';
+  } catch (e) { $('skillMeta').textContent = e.message; }
+}
 function manageDoc(s) {
-  const toggle = $("docToggle"), remove = $("docRemove");
+  const toggle = $("docToggle"), remove = $("docRemove"), editBtn = $("docEdit"), expBtn = $("docExport");
   if (!toggle || !remove) return;
-  toggle.hidden = s.kind !== "doc"; remove.hidden = !s.local;
-  const on = skillEnabled(s.rel); toggle.textContent = on ? "停用" : "启用";
+  const ownerId = s.parentId || s.id;
+  const ownerDoc = s.local ? skillDocs().find((x) => x.id === ownerId) : null;
+  toggle.hidden = s.kind !== "doc";
+  remove.hidden = !ownerDoc;
+  if (editBtn) editBtn.hidden = !ownerDoc;
+  if (expBtn) expBtn.hidden = !ownerDoc;
+  const targetRel = ownerDoc ? (ownerDoc.id + "/SKILL.md") : s.rel;
+  const on = skillEnabled(targetRel); toggle.textContent = on ? "停用" : "启用";
   $("skillAppend").disabled = !on; $("skillPath").hidden = !!s.local;
+  if (editBtn && ownerDoc) editBtn.onclick = () => openSkillDialog('edit', ownerDoc);
+  if (expBtn && ownerDoc) expBtn.onclick = () => exportLocalSkill(ownerDoc);
   toggle.onclick = () => {
     try {
       const disabled = state.disabledDocs || [];
-      storeDocs(skillDocs(), on ? disabled.concat(s.rel) : disabled.filter(x=>x!==s.rel)); manageDoc(s);
+      storeDocs(skillDocs(), on ? disabled.concat(targetRel) : disabled.filter(x=>x!==targetRel)); manageDoc(s);
       $("skillMeta").textContent = s.name + (on ? " 已停用（不删除已追加到提示词的内容）" : " 已启用");
     } catch(e) { $("skillMeta").textContent=e.message; }
   };
   remove.onclick = () => {
-    if (!s.local || !confirm("删除本地技能「"+s.name+"」？")) return;
+    if (!ownerDoc || !confirm("删除本地技能「"+ownerDoc.name+"」？")) return;
     try {
-      storeDocs(skillDocs().filter(x=>x.id!==s.id),(state.disabledDocs||[]).filter(x=>x!==s.rel));
-      toggle.hidden = remove.hidden = true; $("skillAppend").disabled = true;
+      storeDocs(skillDocs().filter(x=>x.id!==ownerDoc.id),(state.disabledDocs||[]).filter(x=>x!==targetRel));
+      toggle.hidden = remove.hidden = true;
+      if (editBtn) editBtn.hidden = true;
+      if (expBtn) expBtn.hidden = true;
+      $("skillAppend").disabled = true;
       $("skillAppend").dataset.rel = $("skillView").textContent = ""; $("skillMeta").textContent="已删除";
     } catch(e) { $("skillMeta").textContent=e.message; }
   };
@@ -621,12 +1086,22 @@ function manageDoc(s) {
 async function importDoc(e) {
   const f = e.target.files[0]; if (!f) return;
   try {
-    if (!/[.]md$/i.test(f.name) || f.size > 131072) throw Error("请选择不超过 128 KiB 的 Markdown 文档");
-    const text = await f.text(), name = f.name.slice(0,-3).trim();
-    if (!text.trim() || !name || text.includes("\0")) throw Error("技能名称或正文无效");
-    if (skillDocs().length >= 64 || skillDocs().some(d=>d.name===name)) throw Error("技能重名或已达到 64 条上限");
-    const id = "local-" + crypto.randomUUID();
-    storeDocs([...skillDocs(),{name,id,text}],(state.disabledDocs||[]).concat(id+"/SKILL.md"));
+    if (!/[.](md|json)$/i.test(f.name) || f.size > 262144) throw Error("请选择不超过 256 KiB 的 .md 或 .json 技能文件");
+    const rawText = await f.text();
+    let entry;
+    if (/[.]json$/i.test(f.name)) {
+      const pkg = validateSkillPackage(JSON.parse(rawText.replace(/^\uFEFF/, '')));
+      entry = pkg;
+    } else {
+      if (f.size > 131072) throw Error("Markdown 技能文档上限 128 KiB");
+      const fm = parseFrontmatterMeta(rawText);
+      const name = (fm.name || f.name.replace(/\.md$/i, '')).trim();
+      if (!rawText.trim() || !name || rawText.includes("\0")) throw Error("技能名称或正文无效");
+      entry = { name, desc: fm.desc || '', text: rawText, files: {}, source: 'local-md', sha256: skillHashHex(rawText) };
+    }
+    if (skillDocs().length >= 64 || skillDocs().some(d=>d.name===entry.name)) throw Error("技能重名或已达到 64 条上限");
+    const id = "local-" + (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : (Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8)));
+    storeDocs([...skillDocs(), Object.assign({ id }, entry)], (state.disabledDocs||[]).concat(id+"/SKILL.md"));
     skillFilter = {cat:"我的技能",q:"",sel:id}; $("skillSearch").value=""; renderSkillSide();
     selectSkill(allSkills().find(s=>s.id===id));
   } catch(err) { $("skillMeta").textContent=err.message; } finally { e.target.value=""; }
@@ -800,8 +1275,11 @@ async function send(previous = null, scheduledText = "", targetChat = null) {
   let pendingMsg = null;
   try {
     if (!Array.isArray(state.chats)) state.chats = [];
-    if (!state.chats.length) newChat();
-    const c = targetChat || currentChat();
+    let c = targetChat || currentChat();
+    if (!targetChat && (!c || c.status === 'trash' || (c.status === 'archived' && chatViewFilter === 'active'))) {
+      newChat();
+      c = currentChat();
+    }
     if (!c) throw new Error('当前没有可用会话');
     MC.ensureRunState(c);
     if (previous) {
@@ -843,7 +1321,7 @@ async function send(previous = null, scheduledText = "", targetChat = null) {
       if (!saveState()) throw Error("任务断点写入失败");
       await runAgentTurn(c, pendingMsg, baseSystem);
     } else {
-      await runPlainTurn(pendingMsg, baseSystem);
+      await runPlainTurn(pendingMsg, baseSystem, c);
     }
     saveState();
     renderChat();
@@ -903,12 +1381,13 @@ function apiErrorText(status, body, fallback) {
   return 'HTTP ' + status + (detail ? '：' + detail : '');
 }
 
-async function runPlainTurn(pendingMsg, msgs) {
+async function runPlainTurn(pendingMsg, msgs, chat) {
  if (window.MC && MC.infinite && typeof MC.infinite.beginTurn === 'function') MC.infinite.beginTurn();
+ if (window.Phase && Phase.maybeSummarize && chat) await Phase.maybeSummarize(chat, msgs, [], (p, w) => callApi(p, w, null));
  const body = { model: chatModel(), messages: msgs, stream: !!state.stream };
   if (state.stream) {
     let acc = '', reasoning = '', streamErr = null;
-    const transport = function (payload, push) { return window.Phase?modelRequest(payload,push):callApiStream('/v1/chat/completions', payload, null, push); };
+    const transport = function (payload, push) { return window.Phase?modelRequest(payload,push,chat):callApiStream('/v1/chat/completions', payload, null, push); };
     const genericStream = function (payload, push) { return transport(payload, push); };
     const startStream = MC.infinite && typeof MC.infinite.call === 'function'
       ? function (payload, push) { return MC.infinite.call(genericStream, payload, push); } : transport;
@@ -941,7 +1420,7 @@ async function runPlainTurn(pendingMsg, msgs) {
     else if (!pendingMsg.meta || pendingMsg.meta === '请求中…' || /^生成中…/.test(pendingMsg.meta)) pendingMsg.meta = '完成 · ' + (pendingMsg.content || '').length + ' 字符';
     if (r && r.usage) pendingMsg.meta += ' · tokens ' + r.usage;
   } else {
-    const r = window.Phase?await modelRequest(body):await callApi('/v1/chat/completions', body, null);
+    const r = window.Phase?await modelRequest(body,null,chat):await callApi('/v1/chat/completions', body, null);
     const status = r && typeof r.status === 'number' ? r.status : 0;
     let j = null, parseErr = false;
     try { j = JSON.parse(r.body); } catch (e) { parseErr = true; }
@@ -1003,12 +1482,14 @@ async function runAgentTurn(chat, pendingMsg, baseSystem) {
   /* MCP: attach tools discovered from configured servers (best effort; failures are reported as tool errors by MC.mcp.call). */
   let mcpTools = [];
   try { if (window.MC && MC.mcp && typeof MC.mcp.refresh === 'function' && MC.mcp.hasServers && MC.mcp.hasServers()) mcpTools = await MC.mcp.refresh(); } catch (e) { console.warn('mcp refresh failed', e); }
+  const allTools = MC.toolSchemas({ web: true }).concat(mcpTools || []);
+  if (window.Phase && Phase.maybeSummarize) await Phase.maybeSummarize(chat, wire, allTools, (p, w) => callApi(p, w, null));
   const result = await MC.run({
     chat, model: chatModel(), messages: wire, maxRounds: state.agent.maxRounds || 24,
-    tools: MC.toolSchemas({ web: true }).concat(mcpTools || []),
+    tools: allTools,
     calls: {
   stream: (path_, body_, onEvent) => {
-  const hostStream = (payload, push) => window.Phase?modelRequest(payload,push):callApiStream(path_, payload, null, push);
+  const hostStream = (payload, push) => window.Phase?modelRequest(payload,push,chat):callApiStream(path_, payload, null, push);
   const consume = (raw) => {
   let ev = raw;
   if (typeof ev === 'string') { try { ev = JSON.parse(ev); } catch (e) { return; } }
@@ -1434,35 +1915,39 @@ function normalizeModelIds(raw) {
   });
   return out;
 }
-/* every model the app knows about: the persisted catalogue plus the currently selected one */
+/* every model the app knows about: only the connected API catalogue (plus an explicit manual override) */
 function modelCatalogue() {
   var list = normalizeModelIds(state.models);
-  if (state.model && list.indexOf(state.model) < 0) list.push(state.model);
+  if (!list.length && state.model && state.manualModel === state.model) list.push(state.model);
   return list;
 }
-/* rebuild one <select> from a model list, keeping `keep` selectable even when the list does not offer it */
+/* rebuild one <select> from the API model list; keep `keep` only when it is in the list or explicitly entered manually */
 function fillModelSelect(sel, list, keep, placeholder) {
   if (!sel) return;
   try { while (sel.options && sel.options.length) sel.removeChild(sel.options[0]); } catch (e) {}
   if (placeholder != null) sel.add(new Option(placeholder, ''));
   list.forEach((n) => { if (![...sel.options].some((o) => o.value === n)) sel.add(new Option(n, n)); });
-  if (keep && ![...sel.options].some((o) => o.value === keep)) sel.add(new Option(keep + ' (手动)', keep));
-  sel.value = keep || '';
+  var isManual = keep && state.manualModel === keep && !list.includes(keep);
+  if (isManual) sel.add(new Option(keep + ' (手动)', keep));
+  sel.value = (keep && (list.includes(keep) || isManual)) ? keep : (list[0] || '');
 }
 function syncModelBadge() {
-  var v = state.model || '';
   var list = modelCatalogue();
+  var v = state.model || '';
+  if (list.length && (!v || (state.manualModel !== v && !list.includes(v)))) {
+    v = state.model = list[0];
+  } else if (!list.length && state.manualModel !== v) {
+    v = '';
+  }
   fillModelSelect(document.getElementById && document.getElementById('modelTop'), list, v, '未选择模型');
   fillModelSelect(document.getElementById && document.getElementById('model'), list, v, null);
   var mb = document.getElementById && document.getElementById('modelBadge'); if (!mb) return; mb.textContent = v || '未选择模型'; mb.className = 'badge' + (v ? ' ok' : '');
 }
 function setStatus(t) { $('status').textContent = t; }
 
-/* A session saved before the catalogue existed has an empty state.models, which left the selectors
-   with a single entry. Refill it from the relay once, without touching the user's current choice. */
+/* Sync the model list from the connected API on boot so removed/old models disappear automatically. */
 async function hydrateModelCatalogue() {
   if (!hasBridge || !state.key || !state.base) return;
-  if (Array.isArray(state.models) && state.models.length) return;
   try {
     const selected=state.providers[state.activeProvider];const r = await fetchModelsProbe();if(selected!==state.providers[state.activeProvider])return;
     if (!r || r.status < 200 || r.status >= 300) return;
@@ -1471,10 +1956,12 @@ async function hydrateModelCatalogue() {
     const list = normalizeModelIds(raw);
     if (!list.length) return;
     state.models = list;
-    if (!state.model || !list.includes(state.model)) { if (!state.model) state.model = list[0]; }
+    if (!state.model || (!list.includes(state.model) && state.manualModel !== state.model)) {
+      state.model = list[0];
+    }
     syncModelBadge();
     saveState();
-  } catch (e) { /* offline or unauthorized: the saved single model stays usable */ }
+  } catch (e) { /* offline or unauthorized: keep the last known API list */ }
 }
 
 function updateBadges() {
@@ -1518,7 +2005,8 @@ function persistSettings() {
   }
   if ($('model').value) state.model = $('model').value;
   const manual = $('modelManual').value.trim();
-  if (manual) { state.model = manual; }
+  if (manual) { state.model = manual; state.manualModel = manual; }
+  else if (state.models.includes(state.model)) { state.manualModel = ''; }
   if ($('mcpServers')) {
     const servers = [];
     $('mcpServers').value.split(/\r?\n/).forEach((ln) => {
@@ -1575,11 +2063,11 @@ async function loadModels() {
     let list = normalizeModelIds(raw);
     if (!list.length) throw new Error('返回的模型列表为空');
     var __keep = old || state.model || '';
-    /* de-duplicate the returned list and fill the settings selector */
+    /* de-duplicate the returned list and drop stale models not offered by the connected API */
     list = [...new Set(list)];
-    /* persist the catalogue so the selectors stay populated across restarts and tab switches */
     state.models = list.slice();
-    if (!__keep) __keep = list[0] || '';
+    state.manualModel = '';
+    if (!__keep || !list.includes(__keep)) __keep = list[0] || '';
     state.model = __keep;
     syncModelBadge();
     persistSettings();
@@ -1598,6 +2086,43 @@ async function testConnection() {
     $('setStatus').textContent = (r.status === 405 || r.status === 404 || r.status === 501 || r.status === 400) ? '连接返回 HTTP ' + r.status + '（POST 与 GET 都被拒）' : (r.status >= 200 && r.status < 300 ? '连接成功 HTTP ' + r.status : '连接返回 HTTP ' + r.status + '：' + (r.body || '').slice(0, 120));
   } catch (e) {
     $('setStatus').textContent = '连接失败：' + (e && e.message ? e.message : String(e));
+  }
+}
+
+async function runEnvCheck() {
+  const st = $('envCheckStatus'), view = $('envCheckView');
+  if (!view) return;
+  if (!window.MC || typeof MC.host !== 'function' || (MC.hasBridge && !MC.hasBridge())) {
+    if (st) st.textContent = '未连接原生宿主';
+    view.textContent = '当前在浏览器模拟环境运行，请在桌面版 MilkCodeDesktop.exe 中执行自检。';
+    return null;
+  }
+  if (st) st.textContent = '检测中…';
+  try {
+    const r = await MC.host('env.check', {});
+    const rows = [
+      ['桌面宿主版本', 'v' + (r.version || '1.4.0') + (r.webview ? ' · WebView2 ' + r.webview : '')],
+      ['加密存储 (SQLite + DPAPI)', r.sqlite && !window.MilkVault?.failed ? '正常（winsqlite3.dll 已就绪）' : '异常'],
+      ['当前工作区', (r.workspace || '(未知)') + (r.workspaceOk ? ' · 路径校验正常' : ' · 路径不可写或含重解析点')],
+      ['外部网络路由', r.systemProxy ? '检测到系统代理（外部请求自动走代理并支持直连回退）' : '直连模式（失败自动回退系统代理）'],
+      ['WSL2 终端环境', r.wsl || '未知'],
+      ['语音与麦克风硬件', `TTS 语音 ${r.ttsVoices || 0} 个 · STT 识别器 ${r.sttRecognizers || 0} 个 · 输出设备 ${r.audioOut || 0} · 麦克风 ${r.audioIn || 0}（默认绑定：${r.micReady ? '就绪' : '不可用'}）`],
+      ['持久化安全审计', `已保存 ${(state.auditHistory || []).length} / 200 条脱敏记录`]
+    ];
+    const tbl = document.createElement('table');
+    rows.forEach(([k, v]) => {
+      const tr = document.createElement('tr');
+      const td1 = document.createElement('td'); td1.textContent = k;
+      const td2 = document.createElement('td'); td2.textContent = v;
+      tr.appendChild(td1); tr.appendChild(td2); tbl.appendChild(tr);
+    });
+    view.innerHTML = '';
+    view.appendChild(tbl);
+    if (st) st.textContent = '自检完成 · ' + clockNow();
+    return r;
+  } catch (e) {
+    if (st) st.textContent = '自检失败：' + (e && e.message ? e.message : String(e));
+    return null;
   }
 }
 
@@ -1625,6 +2150,11 @@ function boot() {
   // chat
   $('newChat').onclick = newChat;
   $('clearChats').onclick = clearChats;
+  if ($('chatFilters') && $('chatFilters').querySelectorAll) {
+    $('chatFilters').querySelectorAll('button[data-cfilter]').forEach((b) => {
+      b.onclick = () => { chatViewFilter = b.dataset.cfilter || 'active'; renderHistory(); };
+    });
+  }
   $('stopBtn').onclick = () => {
     if (!sending || aborting) return;
     aborting = true;
@@ -1656,9 +2186,9 @@ function boot() {
   $('brVersion').onchange = () => { state.breaker.versionId = $('brVersion').value; saveState(); renderBreaker(); };
   $('brInterval').onchange = () => { saveBreaker(); renderBreaker(); };
   /* model selection: top-bar select is the single source of truth for chat; settings select mirrors it on save/pull */
-  if ($('modelTop')) $('modelTop').onchange = () => { state.model = $('modelTop').value || state.model; saveState(); updateBadges(); };
-  if ($('model')) $('model').onchange = () => { if ($('model').value) { state.model = $('model').value; saveState(); updateBadges(); } };
-  if ($('modelManual')) $('modelManual').onchange = () => { const m = $('modelManual').value.trim(); if (m) { state.model = m; saveState(); updateBadges(); } };
+  if ($('modelTop')) $('modelTop').onchange = () => { state.model = $('modelTop').value || state.model; if (state.models.includes(state.model)) state.manualModel = ''; saveState(); updateBadges(); };
+  if ($('model')) $('model').onchange = () => { if ($('model').value) { state.model = $('model').value; if (state.models.includes(state.model)) state.manualModel = ''; saveState(); updateBadges(); } };
+  if ($('modelManual')) $('modelManual').onchange = () => { const m = $('modelManual').value.trim(); if (m) { state.model = m; state.manualModel = m; saveState(); updateBadges(); } };
   if ($('infiniteEnabled')) $('infiniteEnabled').onchange = () => { persistSettings(); $('setStatus').textContent = state.infinite.enabled ? '无限 N 代已开启，下次响应使用所选主核。' : '无限 N 代已关闭。'; };
   if ($('infiniteMode')) $('infiniteMode').onchange = () => { persistSettings(); $('setStatus').textContent = '已切换无限 N 代主核：' + $('infiniteMode').options[$('infiniteMode').selectedIndex].textContent; };
   $('brEdit').onclick = () => {
@@ -1679,6 +2209,26 @@ function boot() {
   $('brSave').onclick = saveBreakerEditor;
   // skills
   if ($('docImport')) $('docImport').onchange = importDoc;
+  if ($('skillCreate')) $('skillCreate').onclick = () => openSkillDialog('create', null);
+  if ($('skillGithub')) $('skillGithub').onclick = () => openSkillDialog('github', null);
+  if ($('skillDlgCancel')) $('skillDlgCancel').onclick = closeSkillDialog;
+  if ($('skillDlgSave')) $('skillDlgSave').onclick = saveSkillDialog;
+  if ($('skillGhFetch')) $('skillGhFetch').onclick = async () => {
+    try {
+      $('skillDlgErr').textContent = '';
+      $('skillInspectMeta').textContent = '正在拉取远端 SKILL.md 并校验 SHA-256…';
+      const info = await inspectGitHubSkill($('skillGhUrl').value);
+      pendingSkillMeta = { source: info.source, files: {} };
+      $('skillDlgName').value = info.name;
+      $('skillDlgDesc').value = info.desc;
+      $('skillDlgBody').value = info.text;
+      $('skillInspectMeta').textContent = `审查就绪 · 来源 ${info.source} · ${info.bytes} B · SHA-256 ${info.sha256.slice(0, 16)}…（尚未落盘，确认无误后点击保存）`;
+    } catch (e) {
+      $('skillInspectMeta').textContent = '';
+      $('skillDlgErr').textContent = e && e.message ? e.message : String(e);
+    }
+  };
+  if ($('btnEnvCheck')) $('btnEnvCheck').onclick = runEnvCheck;
   if ($('skillSearch')) $('skillSearch').addEventListener('input', () => { skillFilter.q = $('skillSearch').value.trim(); skillFilter.cat = 'all'; skillFilter.sel = null; renderSkillSide(); });
   $('skillAppend').onclick = appendSkillToSystem;
   $('skillCopy').onclick = () => copyText($('skillView').textContent);

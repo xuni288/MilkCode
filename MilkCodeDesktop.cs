@@ -13,10 +13,10 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 
 [assembly: AssemblyTitle("MilkCode Desktop")]
-[assembly: AssemblyDescription("MilkCode Desktop 1.3.0 - OpenAI-compatible AI chat and local agent workbench")]
-[assembly: AssemblyInformationalVersion("1.3.0")]
-[assembly: AssemblyVersion("1.3.0.0")]
-[assembly: AssemblyFileVersion("1.3.0.0")]
+[assembly: AssemblyDescription("MilkCode Desktop 1.4.0 - OpenAI-compatible AI chat and local agent workbench")]
+[assembly: AssemblyInformationalVersion("1.4.0")]
+[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyFileVersion("1.4.0.0")]
 
 static class Program
 {
@@ -36,7 +36,8 @@ public partial class MainForm : Form
     private string ConfigDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MilkCodeDesktop-Release");
     private string DiagFile { get { return Path.Combine(ConfigDir, "diag.log"); } }
     private HttpClient http;
-    private CancellationTokenSource currentCts;
+    private HttpClient httpProxy;
+    private readonly Dictionary<int, CancellationTokenSource> activeFetches = new Dictionary<int, CancellationTokenSource>();
     private readonly object ctsLock = new object();
     private readonly Dictionary<string, Process> procs = new Dictionary<string, Process>();
     private readonly object procsLock = new object();
@@ -58,11 +59,12 @@ public partial class MainForm : Form
         try { ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | (SecurityProtocolType)768 | SecurityProtocolType.Tls11 | SecurityProtocolType.Tls; } catch { }
         ServicePointManager.DefaultConnectionLimit = 32;
         var httpHandler = new HttpClientHandler { AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate, AllowAutoRedirect = false, UseProxy = false };
-        /* WebView2's WinINET stack may use the system proxy (registry internet settings) for localhost too, but .NET Framework's HttpClientHandler defaults to IE proxy; for a local stub/mock (or an explicit localhost target) never send it through the system proxy. For remote hosts, probe if direct works, otherwise fall back to system proxy. */
-        http = new HttpClient(httpHandler);
-        http.Timeout = Timeout.InfiniteTimeSpan;
+        var proxyHandler = new HttpClientHandler { AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate, AllowAutoRedirect = false, UseProxy = true };
+        /* Local stub/mock and localhost targets never traverse the system proxy. External hosts use direct first when no system proxy is active, or system proxy with direct fallback when active. */
+        http = new HttpClient(httpHandler) { Timeout = Timeout.InfiniteTimeSpan };
+        httpProxy = new HttpClient(proxyHandler) { Timeout = Timeout.InfiniteTimeSpan };
         Load += OnLoad;
-        FormClosed += (s, e) => { StopTerminals(); lock(procsLock) foreach(var p in procs.Values) try{p.Kill();}catch{} try { if (currentCts != null) currentCts.Cancel(); } catch { } };
+        FormClosed += (s, e) => { StopTerminals(); lock(procsLock) foreach(var p in procs.Values) try{p.Kill();}catch{} lock (ctsLock) { foreach (var c in activeFetches.Values) try { c.Cancel(); } catch { } activeFetches.Clear(); } };
     }
 
     NotifyIcon tray; Form bubble; bool hideOnMinimize;
@@ -89,7 +91,7 @@ public partial class MainForm : Form
         menu.Items.Add("打开 MilkCode",null,(s,e)=>RestoreDesktop());
         menu.Items.Add("显示 / 隐藏悬浮助手",null,(s,e)=>SetBubble(bubble==null||!bubble.Visible));
         menu.Items.Add("退出",null,(s,e)=>Close());
-        tray=new NotifyIcon { Icon=System.Drawing.SystemIcons.Application,Text="MilkCode Desktop 1.3.0",ContextMenuStrip=menu,Visible=true };
+        tray=new NotifyIcon { Icon=System.Drawing.SystemIcons.Application,Text="MilkCode Desktop 1.4.0",ContextMenuStrip=menu,Visible=true };
         tray.DoubleClick+=(s,e)=>RestoreDesktop(); tray.BalloonTipClicked+=(s,e)=>RestoreDesktop();
         Resize+=(s,e)=>{if(hideOnMinimize && WindowState==FormWindowState.Minimized) Hide();};
         pulse=new System.Windows.Forms.Timer {Interval=5000};
@@ -195,9 +197,10 @@ public partial class MainForm : Form
             if (cmd == "abort")
             {
                 lock (tcLock) tcState.Clear();
-                CancellationTokenSource c;
-                lock (ctsLock) c = currentCts;
-                if (c != null) { try { c.Cancel(); } catch { } }
+                lock (ctsLock)
+                {
+                    foreach (var c in activeFetches.Values) { try { c.Cancel(); } catch { } }
+                }
                 return;
             }
             if (cmd == "fs.create" || cmd == "fs.mkdir" || cmd == "fs.save" || cmd == "fs.rename" || cmd == "fs.remove") { ManageFile(raw,cmd); return; }
@@ -221,12 +224,23 @@ public partial class MainForm : Form
                 }
                 return;
             }
-            if (cmd == "fs.readImage" || cmd == "env.info")
+            if (cmd == "fs.readImage" || cmd == "env.info" || cmd == "env.check" || cmd == "fs.stat")
             {
                 int id0 = JsonEx.GetInt(raw, "id");
                 if (cmd == "env.info")
                 {
                     Reply("{\"type\":\"hostResult\",\"id\":" + id0 + ",\"workspace\":" + JsonEx.Quote(WorkspaceDir) + ",\"os\":" + JsonEx.Quote(Environment.OSVersion.ToString()) + ",\"user\":" + JsonEx.Quote(Environment.UserName) + "}");
+                    return;
+                }
+                if (cmd == "env.check")
+                {
+                    string checkJson = await Task.Run(() => BuildEnvCheckJson(id0));
+                    Reply(checkJson);
+                    return;
+                }
+                if (cmd == "fs.stat")
+                {
+                    Reply(BuildFsStatJson(id0, JsonEx.RawValue(raw, "paths")));
                     return;
                 }
                 try
@@ -262,51 +276,43 @@ public partial class MainForm : Form
             string headersRaw = JsonEx.RawValue(raw, "headers");
 
             CancellationTokenSource cts = new CancellationTokenSource();
-            lock (ctsLock) currentCts = cts;
+            lock (ctsLock) activeFetches[id] = cts;
 
-            using (var req = new HttpRequestMessage(new HttpMethod(method), url))
+            try
             {
-                if (method != "GET" && method != "HEAD") req.Content = new StringContent(body ?? "", Encoding.UTF8, "application/json");
-                req.Headers.TryAddWithoutValidation("User-Agent", "MilkCode/1.0 (Android)");
-                if (!string.IsNullOrWhiteSpace(token)) req.Headers.TryAddWithoutValidation("Authorization", "Bearer " + token);
-                if (stream) req.Headers.TryAddWithoutValidation("Accept", "text/event-stream");
-                if (!string.IsNullOrWhiteSpace(headersRaw) && headersRaw.StartsWith("{"))
+                bool isWebGet = id < 0 && (method == "GET" || method == "HEAD") && string.IsNullOrWhiteSpace(token);
+                string defaultUa = isWebGet
+                    ? "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0"
+                    : "MilkCode/1.0 (Android)";
+                HttpResponseMessage resp = await SendWithRoutingAsync(method, url, token, body, stream, headersRaw, defaultUa, isWebGet ? 3 : 0, cts.Token);
+                using (resp)
                 {
-                    foreach (System.Text.RegularExpressions.Match hm in System.Text.RegularExpressions.Regex.Matches(headersRaw, "\"([^\"]+)\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\""))
-                    {
-                        req.Headers.TryAddWithoutValidation(hm.Groups[1].Value, hm.Groups[2].Value);
-                    }
-                }
-
-                try
-                {
-                    HttpResponseMessage resp = await http.SendAsync(req, stream ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead, cts.Token);
                     int code = (int)resp.StatusCode;
                     if (stream && resp.IsSuccessStatusCode)
                     {
-                        using(cts.Token.Register(()=>resp.Dispose())) await HandleStream(id, resp, cts.Token, JsonEx.GetBool(raw,"rawEvents"));
+                        using (cts.Token.Register(() => resp.Dispose())) await HandleStream(id, resp, cts.Token, JsonEx.GetBool(raw, "rawEvents"));
                         Log("stream done id=" + id + " code=" + code); Reply("{\"type\":\"fetchResult\",\"id\":" + id + ",\"status\":" + code + ",\"body\":\"\"}");
                     }
                     else
                     {
                         string text = await resp.Content.ReadAsStringAsync();
-                        Log("fetch ok id=" + id + " code=" + code + " len=" + (text==null?0:text.Length)); Reply("{\"type\":\"fetchResult\",\"id\":" + id + ",\"status\":" + code + ",\"body\":" + JsonEx.Quote(text) + "}");
+                        Log("fetch ok id=" + id + " code=" + code + " len=" + (text == null ? 0 : text.Length)); Reply("{\"type\":\"fetchResult\",\"id\":" + id + ",\"status\":" + code + ",\"body\":" + JsonEx.Quote(text) + "}");
                     }
                 }
-                catch (OperationCanceledException)
-                {
-                    Reply("{\"type\":\"fetchError\",\"id\":" + id + ",\"status\":0,\"message\":" + JsonEx.Quote("已停止") + "}");
-                }
-                catch (Exception ex)
-                {
-                    Log("fetch EX " + ex.GetType().Name + ": " + ex.Message + (ex.InnerException != null ? " / inner: " + ex.InnerException.Message : ""));
-                    Reply("{\"type\":\"fetchError\",\"id\":" + id + ",\"status\":0,\"message\":" + JsonEx.Quote(ex.Message) + "}");
-                }
-                finally
-                {
-                    lock (ctsLock) { if (currentCts == cts) currentCts = null; }
-                    cts.Dispose();
-                }
+            }
+            catch (OperationCanceledException)
+            {
+                Reply("{\"type\":\"fetchError\",\"id\":" + id + ",\"status\":0,\"message\":" + JsonEx.Quote("已停止") + "}");
+            }
+            catch (Exception ex)
+            {
+                Log("fetch EX " + ex.GetType().Name + ": " + ex.Message + (ex.InnerException != null ? " / inner: " + ex.InnerException.Message : ""));
+                Reply("{\"type\":\"fetchError\",\"id\":" + id + ",\"status\":0,\"message\":" + JsonEx.Quote(ex.Message) + "}");
+            }
+            finally
+            {
+                lock (ctsLock) { CancellationTokenSource cur; if (activeFetches.TryGetValue(id, out cur) && cur == cts) activeFetches.Remove(id); }
+                cts.Dispose();
             }
         }
         catch (Exception ex)
@@ -362,7 +368,7 @@ public partial class MainForm : Form
                     p.Start(); p.ErrorDataReceived+=(s,e)=>{}; p.BeginErrorReadLine();
                     var job=Task.Run(()=>{
                         var input=new StreamWriter(p.StandardInput.BaseStream,new UTF8Encoding(false)){AutoFlush=true,NewLine="\n"};
-                        input.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":\"init\",\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"MilkCode\",\"version\":\"1.3.0\"}}}");
+                        input.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":\"init\",\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"MilkCode\",\"version\":\"1.4.0\"}}}");
                         string init=McpLine(p.StandardOutput,"init");
                         if(String.IsNullOrEmpty(JsonEx.RawValue(init,"result"))) throw new IOException("MCP 初始化失败");
                         input.WriteLine("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}");
@@ -877,6 +883,248 @@ public partial class MainForm : Form
             RealReply(id, "{\"type\":\"hostResult\",\"dataUrl\":\"data:image/png;base64," + b64 + "\",\"width\":" + web.Width + ",\"height\":" + web.Height + "}");
         }
     }
+    [System.Runtime.InteropServices.DllImport("winmm.dll")] static extern uint waveInGetNumDevs();
+    [System.Runtime.InteropServices.DllImport("winmm.dll")] static extern uint waveOutGetNumDevs();
+
+    internal static bool IsRestrictedIp(IPAddress ip)
+    {
+        if (ip == null) return true;
+        if (IPAddress.IsLoopback(ip) || ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any) || ip.Equals(IPAddress.IPv6None)) return true;
+        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        byte[] b = ip.GetAddressBytes();
+        if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+        {
+            if (b[0] == 0 || b[0] == 10 || b[0] == 127) return true;
+            if (b[0] == 169 && b[1] == 254) return true;
+            if (b[0] == 172 && b[1] >= 16 && b[1] <= 31) return true;
+            if (b[0] == 192 && b[1] == 168) return true;
+            if (b[0] == 100 && b[1] >= 64 && b[1] <= 127) return true;
+            if (b[0] >= 224) return true;
+            return false;
+        }
+        if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6)
+        {
+            if (ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal || ip.IsIPv6Multicast) return true;
+            if ((b[0] & 0xFE) == 0xFC) return true; // fc00::/7 unique local
+        }
+        return false;
+    }
+
+    internal static bool IsRestrictedRedirectTarget(Uri target)
+    {
+        if (target == null || (target.Scheme != "https" && target.Scheme != "http")) return true;
+        if (target.IsLoopback || string.Equals(target.Host, "localhost", StringComparison.OrdinalIgnoreCase)) return true;
+        IPAddress parsed;
+        if (IPAddress.TryParse(target.Host, out parsed)) return IsRestrictedIp(parsed);
+        try
+        {
+            IPAddress[] addrs = Dns.GetHostAddresses(target.Host);
+            if (addrs == null || addrs.Length == 0) return true;
+            foreach (var a in addrs) if (IsRestrictedIp(a)) return true;
+            return false;
+        }
+        catch { return false; /* When a system HTTP proxy resolves DNS remotely, local DNS may not resolve external hosts. */ }
+    }
+
+    internal static Uri ValidateRedirectHop(Uri current, Uri locationHeader)
+    {
+        if (current == null || locationHeader == null) throw new IOException("无效重定向目标");
+        Uri next = locationHeader.IsAbsoluteUri ? locationHeader : new Uri(current, locationHeader);
+        if (next.Scheme != "https" && next.Scheme != "http") throw new IOException("不支持的重定向协议");
+        if (!string.IsNullOrEmpty(next.UserInfo)) throw new IOException("拒绝含凭据的重定向地址");
+        if (current.Scheme == "https" && next.Scheme != "https") throw new IOException("拒绝 HTTPS 降级重定向");
+        if (!current.IsLoopback && IsRestrictedRedirectTarget(next)) throw new IOException("拒绝重定向到内网或本机地址");
+        return next;
+    }
+
+    private static HttpRequestMessage BuildOutboundRequest(string method, Uri uri, string token, string body, bool stream, string headersRaw, string defaultUa, bool stripAuth)
+    {
+        var req = new HttpRequestMessage(new HttpMethod(method), uri);
+        if (method != "GET" && method != "HEAD") req.Content = new StringContent(body ?? "", Encoding.UTF8, "application/json");
+        bool hasCustomUa = false;
+        if (!string.IsNullOrWhiteSpace(headersRaw) && headersRaw.StartsWith("{"))
+        {
+            foreach (Match hm in Regex.Matches(headersRaw, "\"([^\"]+)\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\""))
+            {
+                string hk = hm.Groups[1].Value;
+                if (stripAuth && (string.Equals(hk, "Authorization", StringComparison.OrdinalIgnoreCase) || string.Equals(hk, "Cookie", StringComparison.OrdinalIgnoreCase) || hk.IndexOf("api-key", StringComparison.OrdinalIgnoreCase) >= 0)) continue;
+                if (string.Equals(hk, "User-Agent", StringComparison.OrdinalIgnoreCase)) hasCustomUa = true;
+                req.Headers.TryAddWithoutValidation(hk, hm.Groups[2].Value);
+            }
+        }
+        if (!hasCustomUa) req.Headers.TryAddWithoutValidation("User-Agent", defaultUa);
+        if (defaultUa.StartsWith("Mozilla/", StringComparison.Ordinal))
+            req.Headers.TryAddWithoutValidation("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8");
+        if (!stripAuth && !string.IsNullOrWhiteSpace(token)) req.Headers.TryAddWithoutValidation("Authorization", "Bearer " + token);
+        if (stream) req.Headers.TryAddWithoutValidation("Accept", "text/event-stream");
+        return req;
+    }
+
+    private static bool SystemProxyActiveFor(Uri uri)
+    {
+        if (uri == null || uri.IsLoopback) return false;
+        try
+        {
+            IWebProxy wp = WebRequest.GetSystemWebProxy();
+            if (wp == null || wp.IsBypassed(uri)) return false;
+            Uri p = wp.GetProxy(uri);
+            return p != null && (!string.Equals(p.Host, uri.Host, StringComparison.OrdinalIgnoreCase) || p.Port != uri.Port);
+        }
+        catch { return false; }
+    }
+
+    private async Task<HttpResponseMessage> SendOnceWithProxyFallbackAsync(string method, Uri uri, string token, string body, bool stream, string headersRaw, string defaultUa, bool stripAuth, CancellationToken ct)
+    {
+        HttpCompletionOption opt = stream ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead;
+        if (uri.IsLoopback || uri.Host.EndsWith(".baidu.com", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                using (var req = BuildOutboundRequest(method, uri, token, body, stream, headersRaw, defaultUa, stripAuth))
+                    return await http.SendAsync(req, opt, ct);
+            }
+            catch { if (uri.IsLoopback || ct.IsCancellationRequested) throw; }
+        }
+        bool preferProxy = SystemProxyActiveFor(uri);
+        bool isSafeMethod = method == "GET" || method == "HEAD";
+        if (!preferProxy && !isSafeMethod)
+        {
+            using (var req = BuildOutboundRequest(method, uri, token, body, stream, headersRaw, defaultUa, stripAuth))
+                return await http.SendAsync(req, opt, ct);
+        }
+        HttpClient primary = preferProxy ? httpProxy : http;
+        HttpClient secondary = preferProxy ? http : httpProxy;
+        try
+        {
+            using (var probeCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            {
+                if (!preferProxy) probeCts.CancelAfter(6000);
+                using (var req = BuildOutboundRequest(method, uri, token, body, stream, headersRaw, defaultUa, stripAuth))
+                    return await primary.SendAsync(req, opt, probeCts.Token);
+            }
+        }
+        catch (Exception ex)
+        {
+            if (ct.IsCancellationRequested) throw;
+            Log("http fallback (" + (preferProxy ? "proxy->direct" : "direct->proxy") + ") for " + uri.Host + ": " + ex.GetType().Name);
+        }
+        using (var req2 = BuildOutboundRequest(method, uri, token, body, stream, headersRaw, defaultUa, stripAuth))
+            return await secondary.SendAsync(req2, opt, ct);
+    }
+
+    private async Task<HttpResponseMessage> SendWithRoutingAsync(string method, string url, string token, string body, bool stream, string headersRaw, string defaultUa, int maxRedirects, CancellationToken ct)
+    {
+        Uri current = new Uri(url);
+        bool stripAuth = false;
+        string curMethod = method;
+        for (int hop = 0; ; hop++)
+        {
+            HttpResponseMessage resp = await SendOnceWithProxyFallbackAsync(curMethod, current, token, body, stream, headersRaw, defaultUa, stripAuth, ct);
+            int code = (int)resp.StatusCode;
+            bool isRedirect = (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) && resp.Headers.Location != null;
+            if (!isRedirect || hop >= maxRedirects || (curMethod != "GET" && curMethod != "HEAD")) return resp;
+            Uri next;
+            try { next = ValidateRedirectHop(current, resp.Headers.Location); }
+            catch { resp.Dispose(); throw; }
+            if (!string.Equals(current.Host, next.Host, StringComparison.OrdinalIgnoreCase)) stripAuth = true;
+            if (code == 303 && curMethod != "HEAD") curMethod = "GET";
+            resp.Dispose();
+            current = next;
+        }
+    }
+
+    private string BuildFsStatJson(int id, string pathsArr)
+    {
+        try
+        {
+            int count = JsonEx.ArrayLength(pathsArr);
+            if (count > 200) count = 200;
+            var sb = new StringBuilder();
+            sb.Append("{\"type\":\"hostResult\",\"id\":").Append(id).Append(",\"items\":[");
+            int written = 0;
+            for (int i = 0; i < count; i++)
+            {
+                string item = JsonEx.ArrayItem(pathsArr, i);
+                if (item == null || !item.StartsWith("\"")) continue;
+                int pos = 0;
+                string rel = JsonEx.ReadString(item, ref pos);
+                bool exists = false; long size = 0;
+                try
+                {
+                    string full = ResolvePath(rel);
+                    if (File.Exists(full)) { exists = true; size = new FileInfo(full).Length; }
+                    else if (Directory.Exists(full)) { exists = true; }
+                }
+                catch { exists = false; }
+                if (written++ > 0) sb.Append(',');
+                sb.Append("{\"path\":").Append(JsonEx.Quote(rel)).Append(",\"exists\":").Append(exists ? "true" : "false").Append(",\"size\":").Append(size).Append('}');
+            }
+            sb.Append("]}");
+            return sb.ToString();
+        }
+        catch (Exception ex) { return "{\"type\":\"hostError\",\"id\":" + id + ",\"message\":" + JsonEx.Quote(ex.Message) + "}"; }
+    }
+
+    private string BuildEnvCheckJson(int id)
+    {
+        string wv = "";
+        try { if (web != null && web.CoreWebView2 != null) wv = web.CoreWebView2.Environment.BrowserVersionString; } catch { }
+        bool sqliteOk = false;
+        try { string tmp = Path.Combine(ConfigDir, ".probe"); Directory.CreateDirectory(ConfigDir); sqliteOk = File.Exists(Path.Combine(Environment.SystemDirectory, "winsqlite3.dll")); } catch { }
+        bool wsOk = false;
+        try { Directory.CreateDirectory(WorkspaceDir); wsOk = (File.GetAttributes(WorkspaceDir) & FileAttributes.ReparsePoint) == 0; } catch { }
+        bool proxyOn = SystemProxyActiveFor(new Uri("https://www.bing.com"));
+        string wsl = "未安装";
+        try
+        {
+            if (File.Exists(Path.Combine(Environment.SystemDirectory, "wsl.exe")))
+            {
+                using (var lx = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Lxss"))
+                {
+                    string defId = lx == null ? null : lx.GetValue("DefaultDistribution") as string;
+                    if (!string.IsNullOrEmpty(defId))
+                    {
+                        using (var d = lx.OpenSubKey(defId))
+                        {
+                            int ver = d == null ? 0 : Convert.ToInt32(d.GetValue("Version", 0));
+                            string dName = d == null ? defId : (d.GetValue("DistributionName") as string ?? defId);
+                            wsl = ver == 2 ? ("WSL2 就绪 (" + dName + ")") : ("非 WSL2 (" + dName + ")");
+                        }
+                    }
+                    else wsl = "未配置默认 Linux 发行版";
+                }
+            }
+        }
+        catch { }
+        int ttsCount = 0, sttCount = 0; bool micOk = false;
+        uint outDevs = 0, inDevs = 0;
+        try { outDevs = waveOutGetNumDevs(); inDevs = waveInGetNumDevs(); } catch { }
+        try { using (var sp = new System.Speech.Synthesis.SpeechSynthesizer()) ttsCount = sp.GetInstalledVoices().Count; } catch { }
+        try
+        {
+            var recs = System.Speech.Recognition.SpeechRecognitionEngine.InstalledRecognizers();
+            sttCount = recs.Count;
+            if (sttCount > 0 && inDevs > 0)
+            {
+                using (var sr = new System.Speech.Recognition.SpeechRecognitionEngine()) { sr.LoadGrammar(new System.Speech.Recognition.DictationGrammar()); sr.SetInputToDefaultAudioDevice(); micOk = true; }
+            }
+        }
+        catch { micOk = false; }
+        return "{\"type\":\"hostResult\",\"id\":" + id
+            + ",\"version\":\"1.4.0\""
+            + ",\"webview\":" + JsonEx.Quote(wv)
+            + ",\"sqlite\":" + (sqliteOk ? "true" : "false")
+            + ",\"workspace\":" + JsonEx.Quote(WorkspaceDir)
+            + ",\"workspaceOk\":" + (wsOk ? "true" : "false")
+            + ",\"systemProxy\":" + (proxyOn ? "true" : "false")
+            + ",\"wsl\":" + JsonEx.Quote(wsl)
+            + ",\"ttsVoices\":" + ttsCount
+            + ",\"sttRecognizers\":" + sttCount
+            + ",\"audioOut\":" + outDevs
+            + ",\"audioIn\":" + inDevs
+            + ",\"micReady\":" + (micOk ? "true" : "false") + "}";
+    }
+
     private void Reply(string json)
     {
         try

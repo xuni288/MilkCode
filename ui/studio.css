@@ -129,4 +129,30 @@ label:has(#picture),label:has(#importData) { cursor:pointer; color:var(--accent)
 
 #scheduleList,#scheduleHistory,#flowLog{white-space:pre-wrap;overflow-wrap:anywhere;max-height:30vh;overflow:auto}#scheduleList>div{padding:8px 0;border-bottom:1px solid var(--border)}#schedulePeriod{width:100%}
 
-#workbench :is(select,textarea,input:not([type=checkbox])){display:block;width:100%;min-width:0;box-sizing:border-box;margin:6px 0;padding:6px;color:var(--text);background:var(--bg-shell);border:1px solid var(--line);border-radius:6px}#workbench label{display:block;margin:7px 0}#workbench details{margin:8px 0;font-size:13px}#workbench summary{cursor:pointer;padding:5px 0}#studioStatus,#flowProgress,#roleStatus{color:var(--text-2);font-size:12px;margin:6px 0}#workbench button{margin:2px 0}
+#workbench :is(select,textarea,input:not([type=checkbox])){display:block;width:100%;min-width:0;box-sizing:border-box;margin:6px 0;padding:6px;color:var(--text);background:var(--bg-shell);border:1px solid var(--line);border-radius:6px}#workbench label{display:block;margin:7px 0}#workbench details{margin:8px 0;font-size:13px}#workbench summary{cursor:pointer;padding:5px 0}#studioStatus,#flowProgress,#roleStatus,#artifactStatus{color:var(--text-2);font-size:12px;margin:6px 0}#workbench button{margin:2px 0}
+.chat-filters{display:flex;gap:4px;flex-wrap:wrap}
+.chat-filters button{flex:1;min-width:0;padding:4px 6px;font-size:11.5px;border-radius:7px;border:1px solid var(--line-soft);background:var(--bg-1);color:var(--text-2);cursor:pointer}
+.chat-filters button.on{background:var(--accent-soft);border-color:var(--accent-line);color:var(--text);font-weight:600}
+.chat-tags{display:flex;gap:4px;flex-wrap:wrap;max-height:48px;overflow:auto}
+.chat-tag{font-size:11px;padding:2px 7px;border-radius:99px;border:1px solid var(--line-soft);background:var(--bg-2);color:var(--text-2);cursor:pointer}
+.chat-tag.on{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+#chats .chat-item{flex-wrap:wrap}
+#chats .ci-actions{display:flex;gap:4px;margin-left:auto;align-items:center}
+#chats .ci-act{font-size:11px;opacity:.68;cursor:pointer;padding:1px 4px;border-radius:4px}
+#chats .ci-act:hover{opacity:1;background:var(--bg-hover);color:var(--accent)}
+#chats .ci-sub{flex-basis:100%;font-size:11px;color:var(--text-3);padding-left:21px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.msg-fav{background:none;border:0;color:var(--text-3);cursor:pointer;font-size:12px;padding:0 4px;margin-left:6px}
+.msg-fav.on{color:var(--accent)}
+.msg.jump-flash{outline:2px solid var(--accent);border-radius:12px;outline-offset:4px}
+#artifactsPanel{padding:10px 0;border-bottom:1px solid var(--line);font-size:13px}
+#artifactList{max-height:28vh;overflow:auto;display:flex;flex-direction:column;gap:6px}
+.artifact-row{padding:6px 8px;border:1px solid var(--line-soft);border-radius:8px;background:var(--bg-1);font-size:12px}
+.artifact-row.missing{opacity:.6;border-style:dashed}
+.artifact-row small{display:block;color:var(--text-3);margin:2px 0 4px}
+#skillDialog{background:var(--bg-1);color:var(--text);border:1px solid var(--line);border-radius:14px;width:min(660px,88vw);padding:18px;overflow-wrap:anywhere}
+#skillDialog::backdrop{background:#0007}
+#skillDialog :is(input,textarea){width:100%;box-sizing:border-box;margin:5px 0 10px}
+#skillDlgErr{color:#ff7b7b;font-size:12.5px;min-height:1em}
+#envCheckView table{width:100%;border-collapse:collapse;margin-top:6px;font-size:12.5px}
+#envCheckView td{padding:4px 6px;border-bottom:1px solid var(--line-soft)}
+@media(max-width:760px){.chat-filters,.chat-tags{display:none}}

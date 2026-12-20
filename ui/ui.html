@@ -36,7 +36,14 @@
   <section id="tab-chat" role="tabpanel" class="panel on">
     <aside class="side">
       <button id="newChat" class="primary wide">＋ 新建会话</button>
-      <input id="chatSearch" type="search" aria-label="搜索会话" placeholder="搜索标题和消息">
+      <input id="chatSearch" type="search" aria-label="搜索会话" placeholder="搜索标题、标签和消息">
+      <div id="chatFilters" class="chat-filters" role="group" aria-label="会话筛选">
+        <button type="button" data-cfilter="active" class="on">活跃</button>
+        <button type="button" data-cfilter="archived">归档</button>
+        <button type="button" data-cfilter="fav">收藏</button>
+        <button type="button" data-cfilter="trash">回收站</button>
+      </div>
+      <div id="chatTagBar" class="chat-tags" hidden></div>
       <div id="chats" class="chat-list"></div>
       <div class="side-foot">
         <div id="status" role="status" class="status">未连接 —— 请先在「设置」填写 Base URL / API Key 并拉取模型。</div>
@@ -63,7 +70,7 @@
     <aside id="workbench" hidden><button class="ghost small" style="float:right" onclick="document.getElementById('toggleBench').click()">收起</button><h2>任务中心</h2><button id="pauseRun" class="secondary small" hidden>暂停任务</button><details id="approvalCenter"><summary>操作审批中心</summary>
 <small>文件与命令由系统弹窗确认。MCP 工具逐次审批，参数仅在本次确认时显示。</small>
 <div id="approvalPrompt" hidden><pre id="reviewArgs"></pre><button id="denyOnce">拒绝</button> <button id="allowOnce">仅允许本次</button></div>
-<pre id="auditLog" role="log">本次启动暂无记录</pre></details>
+<pre id="auditLog" role="log">本次启动暂无记录</pre><button id="clearAudit" class="ghost small" type="button">清空审计记录</button></details>
 <details id="filesPanel"><summary>工作区文件</summary>
 <div id="workspaceRoot"></div><button id="pickWorkspace" class="secondary small">切换目录</button> <button id="resetWorkspace" class="ghost small">恢复默认</button><p>仅当前窗口生效，重启后恢复默认目录。</p>
 <button class="secondary small" id="fileRefresh">加载目录</button> <button id="fileUp" class="ghost small" disabled>上一级</button>
@@ -71,7 +78,10 @@
 <dialog id="fileDialog" aria-labelledby="fileTitle"><h3 id="fileTitle"></h3><textarea id="fileValue" aria-label="名称或文本" spellcheck="false"></textarea><p id="fileError" role="alert"></p><button id="fileCancel">取消</button> <button class="secondary" id="fileAccept">确认</button></dialog>
 <div id="filePath"></div><div id="fileStatus" role="status"></div><div id="fileEntries"></div>
 <button id="filePrev" hidden>上一页</button><button id="fileNext" hidden>下一页</button>
-<button id="closePreview" hidden>关闭预览</button><pre id="filePreview" hidden></pre></details><details id="termPanel"><summary>终端会话</summary>
+<button id="closePreview" hidden>关闭预览</button><pre id="filePreview" hidden></pre></details><details id="artifactsPanel"><summary>产物中心</summary>
+<small>自动索引智能体与工作台写入的文件及浏览器截图。</small>
+<div><button class="secondary small" id="artifactRefresh" type="button">核对工作区</button> <button class="ghost small" id="artifactClear" type="button">清空索引</button></div>
+<div id="artifactStatus" role="status"></div><div id="artifactList"></div></details><details id="termPanel"><summary>终端会话</summary>
 <select id="termTabs" aria-label="终端会话"><option value="1">终端 1</option></select>
 <button class="secondary small" id="termNew">新建</button> <button class="ghost small" id="termClose">关闭</button>
 <p>独立命令会话 · 每行需审批，命令不受工作区限制。中断将结束整个会话和子进程。</p>
@@ -159,7 +169,11 @@
     <aside class="side skills-side">
       <div class="skill-side-head">
         <input id="skillSearch" aria-label="搜索技能" placeholder="搜索技能（名称 / 路径 / 描述）">
-        <label class="secondary small">导入本地技能（.md）<input type="file" id="docImport" hidden accept=".md"></label>
+        <div class="row">
+          <button id="skillCreate" class="secondary small" type="button">＋ 新建技能</button>
+          <button id="skillGithub" class="secondary small" type="button">GitHub 导入</button>
+          <label class="secondary small">导入文件<input type="file" id="docImport" hidden accept=".md,.json"></label>
+        </div>
         <div id="skillStat" class="skill-stat"></div>
       </div>
       <div id="skillCats" class="cat-list"></div>
@@ -168,13 +182,32 @@
       <div class="skill-head">
         <div id="skillMeta" class="skill-meta">从左侧选择一个分类或技能查看正文</div>
         <div class="skill-tools">
-          <button id="docToggle" class="secondary small" hidden>启用</button><button id="docRemove" class="ghost small" hidden>删除</button>
+          <button id="docToggle" class="secondary small" hidden>启用</button><button id="docEdit" class="secondary small" hidden>编辑</button><button id="docExport" class="secondary small" hidden>导出包</button><button id="docRemove" class="ghost small" hidden>删除</button>
           <button id="skillAppend" class="primary small">追加到系统提示词</button>
           <button id="skillCopy" class="secondary small">复制正文</button>
           <button id="skillPath" class="secondary small">复制 APK 内路径</button>
         </div>
       </div>
       <div id="skillView" class="skill-view"><div class="skill-empty">左侧选择一个分类或技能以查看正文。</div></div>
+      <dialog id="skillDialog" aria-labelledby="skillDlgTitle">
+        <h3 id="skillDlgTitle">新建本地技能</h3>
+        <div id="skillGithubRow" hidden>
+          <label for="skillGhUrl">GitHub 技能地址（仓库、tree 子目录或 raw SKILL.md）</label>
+          <div class="row"><input id="skillGhUrl" placeholder="https://github.com/owner/repo/tree/main/skills/demo"><button id="skillGhFetch" class="secondary small" type="button">拉取审查</button></div>
+        </div>
+        <div id="skillInspectMeta" class="desc"></div>
+        <label for="skillDlgName">技能名称</label>
+        <input id="skillDlgName" maxlength="64" placeholder="例如：my-workflow">
+        <label for="skillDlgDesc">简短描述（可选）</label>
+        <input id="skillDlgDesc" maxlength="200" placeholder="技能用途说明">
+        <label for="skillDlgBody">SKILL.md 正文（安装前请人工审查）</label>
+        <textarea id="skillDlgBody" rows="14" spellcheck="false"></textarea>
+        <p id="skillDlgErr" role="alert"></p>
+        <div class="row">
+          <button id="skillDlgCancel" class="ghost" type="button">取消</button>
+          <button id="skillDlgSave" class="primary" type="button">保存技能（默认停用）</button>
+        </div>
+      </dialog>
     </div>  </section>
 
   <!-- tab: settings -->
@@ -185,6 +218,7 @@
       <label for="protocol">请求协议</label><select id="protocol"><option value="chat">OpenAI Chat Completions</option><option value="responses">OpenAI Responses</option><option value="anthropic">Anthropic Messages</option></select>
       <label for="windowSize">上下文窗口（Tokens）</label><input id="windowSize" type="number" min="8192" max="2000000">
       <label class="chk"><input type="checkbox" id="vision">视觉模型 · 允许发送附件与浏览器截图</label>
+      <label class="chk"><input type="checkbox" id="autoCompactSummary" checked>智能摘要压缩 · 历史超预算 75% 时自动生成摘要缓存，失败自动回退摘录</label>
       <label for="base">Base URL</label>
       <input id="base" value="" placeholder="https://host 或 https://host/v1">
       <label for="key">API Key（Bearer）</label>
@@ -237,6 +271,12 @@
         <button id="mcpProbe" class="secondary small">探测</button>
         <span id="mcpStatus" role="status" class="desc"></span>
       </div>
+      <h2>环境与权限自检</h2>
+      <div class="row">
+        <button id="btnEnvCheck" class="secondary small" type="button">运行环境自检</button>
+        <span id="envCheckStatus" role="status" class="desc"></span>
+      </div>
+      <div id="envCheckView" class="desc">点击「运行环境自检」核查 WebView2、DPAPI 数据库、工作区、系统代理、WSL2 与语音硬件状态。</div>
       <details><summary>查看原版 APK 与协议资料</summary>
       <table class="kv">
         <tr><td>APK</td><td>MilkCode-v1.0.5-Full.apk · 包名 com.milkcode · 21 个 dex（约 100 MB）</td></tr>

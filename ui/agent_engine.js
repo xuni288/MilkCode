@@ -160,7 +160,8 @@
           var rel = str(args.relativePath || '').replace(/\\/g, '/').replace(/^\/+/, '');
           if (!rel || rel.indexOf('..') >= 0) return { ok: false, output: 'INVALID_PATH' };
           var key2 = sid2 + '/' + rel;
-          var txt2 = typeof skillEnabled === 'function' && !skillEnabled(key2) ? null : (window.__MILK_PAGES__ || {})[key2];
+          var pageMap = typeof allPages === 'function' ? allPages() : (window.__MILK_PAGES__ || {});
+          var txt2 = typeof skillEnabled === 'function' && !skillEnabled(sid2 + '/SKILL.md') && !skillEnabled(key2) ? null : pageMap[key2];
           if (txt2 == null) return { ok: false, output: 'RESOURCE_NOT_FOUND: ' + key2 };
           var max2 = int(args.maxChars, 16000, 512, 64000);
           return { ok: true, output: trunc(txt2, max2) };
@@ -180,6 +181,9 @@
           }
           if (content == null) return { ok: false, output: 'INVALID_ARGS: 必须提供 content 或 source_path（未写入）' };
           var wr = await MC.fs.write(args.path, content, bool(args.append, false));
+          if (window.Workbench && Workbench.artifacts && typeof Workbench.artifacts.record === 'function') {
+            try { Workbench.artifacts.record({ chatId: chat.id || '', chatTitle: chat.title || '', path: str(args.path), kind: 'file', bytes: wr.bytes }); } catch (e) {}
+          }
           return { ok: true, output: 'written ' + wr.bytes + ' bytes (' + (wr.appended ? 'append' : 'overwrite') + ') path=' + args.path };
         }
         case 'list_directory': {
@@ -271,28 +275,53 @@
           var page = await ctx.httpGet(url);
           var body = page.body || '';
           if (page.status >= 400) return {ok:false,output:'SEARCH_HTTP_'+page.status};
-          var results = [];
-          var re = /<a[^>]+class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?(?:class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/a>)?/g;
-          var m;
-          while ((m = re.exec(body)) && results.length < maxr) {
-            results.push({ title: stripTags(m[2]), url: decodeEntities(m[1]), snippet: stripTags(m[3] || '').slice(0, 240) });
+          function cleanSearchUrl(rawHref, baseUrl) {
+            var h = decodeEntities(str(rawHref)).trim();
+            if (!h || /^(javascript|mailto|tel|#):?/i.test(h)) return '';
+            try {
+              var u = new URL(h, baseUrl);
+              if ((u.hostname.endsWith('duckduckgo.com')) && u.pathname === '/l/' && u.searchParams.get('uddg')) {
+                u = new URL(u.searchParams.get('uddg'));
+              } else if (u.hostname.endsWith('bing.com') && u.pathname.indexOf('/ck/a') === 0 && /^a1[A-Za-z0-9_-]+$/.test(u.searchParams.get('u') || '')) {
+                var b64 = u.searchParams.get('u').slice(2).replace(/-/g, '+').replace(/_/g, '/');
+                while (b64.length % 4) b64 += '=';
+                u = new URL(typeof atob === 'function' ? atob(b64) : Buffer.from(b64, 'base64').toString('utf8'));
+              } else if (u.pathname === '/url' && (u.searchParams.get('q') || u.searchParams.get('url'))) {
+                u = new URL(u.searchParams.get('q') || u.searchParams.get('url'));
+              }
+              if (u.protocol !== 'https:' && u.protocol !== 'http:') return '';
+              if (u.hostname.endsWith('baidu.com') && /^\/(other|baidu)\.php$/i.test(u.pathname)) return '';
+              return u.href;
+            } catch (e) { return h; }
           }
+          var results = [], seenUrls = {};
+          function pushResult(titleRaw, hrefRaw, snipRaw) {
+            if (results.length >= maxr) return;
+            var t = decodeEntities(stripTags(titleRaw)).replace(/\s+/g, ' ').trim();
+            var link = cleanSearchUrl(hrefRaw, url);
+            if (!t || !link || /^Object moved/i.test(t) || seenUrls[link]) return;
+            seenUrls[link] = true;
+            results.push({ title: t, url: link, snippet: decodeEntities(stripTags(snipRaw || '')).replace(/\s+/g, ' ').trim().slice(0, 240) });
+          }
+          var re = /<a[^>]+class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?(?:class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/(?:a|div|span)>)?/g;
+          var m;
+          while ((m = re.exec(body)) && results.length < maxr) pushResult(m[2], m[1], m[3] || '');
           if (!results.length) {
             const heads=/<h[23]\b[^>]*>([\s\S]{1,4096}?)<\/h[23]>/gi;
             while ((m=heads.exec(body)) && results.length<maxr) {
               const inside=m[1].match(/<a\b[^>]*href=["']([^"']+)["']/i);
               const outside=body.slice(Math.max(0,m.index-1024),m.index).match(/<a\b[^>]*href=["']([^"']+)["'][^>]*>[^<]*$/i);
               const href=(inside||outside)?.[1]; if(!href)continue;
-              try {
-                let link=new URL(decodeEntities(href),url);
-                if(link.pathname==="/url"&&link.searchParams.has("q"))link=new URL(link.searchParams.get("q"));
-                if(!["https:","http:"].includes(link.protocol))continue;
-                const next=body.slice(heads.lastIndex,heads.lastIndex+650).split(/<h[23]\b/i)[0];
-                results.push({title:decodeEntities(stripTags(m[1])),url:link.href,snippet:decodeEntities(stripTags(next)).slice(0,240)});
-              }catch{}
+              const next=body.slice(heads.lastIndex,heads.lastIndex+900).split(/<h[23]\b/i)[0];
+              pushResult(m[1], href, next);
             }
           }
-          if (!results.length) return { ok: true, output: trunc(stripTags(body).replace(/\s+/g, ' '), 4000) };
+          if (!results.length) {
+            if (/百度安全验证|安全验证码|wappass\.baidu\.com|g-recaptcha|anomaly-modal|unusual traffic|\/httpservice\/retry\/enablejs|数秒たってもリダイレクト|Please click here if you are not redirected/i.test(body)) {
+              return { ok: false, output: 'SEARCH_BLOCKED: 目标搜索引擎要求前端浏览器验证，请切换为 Bing / DuckDuckGo 或使用 browser_use 停靠浏览器。' };
+            }
+            return { ok: true, output: trunc(stripTags(body).replace(/\s+/g, ' '), 4000) };
+          }
           return { ok: true, output: textOut(results) };
         }
         case 'browser_use': {
@@ -358,6 +387,9 @@
             var shot = await B.screenshot();
             if (!shot.ok) return { ok: false, output: 'SCREENSHOT_FAILED: ' + (shot.error || '') };
             var meta = { width: shot.width, height: shot.height, scrollY: shot.scrollY, url: target.url, title: stripTags(target.title) };
+            if (window.Workbench && Workbench.artifacts && typeof Workbench.artifacts.record === 'function') {
+              try { Workbench.artifacts.record({ chatId: chat.id || '', chatTitle: chat.title || '', path: target.url || 'browser://screenshot', kind: 'screenshot', bytes: (shot.dataUrl || '').length, preview: meta.title || target.url }); } catch (e) {}
+            }
             if (bool(args.read_image, true)) return { ok: true, output: textOut(meta), image: shot.dataUrl };
             return { ok: true, output: textOut(meta) + '\n（截图已保存，read_image=false 未内联图像）' };
           }

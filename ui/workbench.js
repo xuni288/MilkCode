@@ -1,19 +1,55 @@
 // Pause only between operations: never replay a tool that already ran.
-window.Workbench = (() => {
+var Workbench = window.Workbench = (() => {
   const pane = document.getElementById("workbench");
   const toggle = document.getElementById("toggleBench");
   const pause = document.getElementById("pauseRun");
   let active, requested = false, wake;
   const byId = id => document.getElementById(id);
-  const history = [];
+  const fallbackHistory = [];
   let pending;
-  function record(kind, decision) {
-    history.unshift(new Date().toLocaleTimeString() + " · " + kind + " · " + decision);
-    history.length = Math.min(50,history.length);
-    byId("auditLog").textContent = history.join("\n");
+
+  function liveState() { return typeof state === "object" && state ? state : null; }
+  function redactAudit(text) {
+    let s = String(text == null ? "" : text).replace(/[\r\n\t]+/g, " ").trim().slice(0, 140);
+    const st = liveState();
+    if (st) {
+      const secrets = [st.key, ...(Array.isArray(st.providers) ? st.providers.map(p => p && p.key) : []), ...(Array.isArray(st.mcp?.servers) ? st.mcp.servers.map(x => x && x.token) : [])]
+        .filter(v => typeof v === "string" && v.length >= 8);
+      for (const sec of secrets) s = s.replaceAll(sec, "[REDACTED]");
+    }
+    return s
+      .replace(/sk-[A-Za-z0-9_-]{8,}/g, "[REDACTED]")
+      .replace(/Bearer\s+\S+/gi, "Bearer [REDACTED]")
+      .replace(/([?&](?:api[_-]?key|access[_-]?token|auth[_-]?token|token|key|secret|password)=)[^&#\s]+/gi, "$1[REDACTED]");
   }
+  function auditList() {
+    const st = liveState();
+    if (!st) return fallbackHistory;
+    if (!Array.isArray(st.auditHistory)) st.auditHistory = [];
+    return st.auditHistory;
+  }
+  function drawAudit() {
+    const list = auditList();
+    const el = byId("auditLog");
+    if (el) el.textContent = list.length ? list.slice(0, 50).join("\n") : "暂无记录";
+  }
+  function record(kind, decision) {
+    const line = redactAudit(new Date().toLocaleTimeString() + " · " + kind + " · " + decision);
+    const list = auditList();
+    list.unshift(line);
+    list.length = Math.min(200, list.length);
+    if (liveState() && typeof saveState === "function") try { saveState(); } catch {}
+    drawAudit();
+  }
+  if (byId("clearAudit")) byId("clearAudit").onclick = () => {
+    const list = auditList();
+    list.length = 0;
+    if (liveState() && typeof saveState === "function") try { saveState(); } catch {}
+    drawAudit();
+  };
   window.chrome?.webview?.addEventListener("message", ({data}) => {
-    if (data?.type === "approvalDecision") record(data.operation, data.allowed ? "已允许" : "已拒绝");
+    let m = data; if (typeof m === "string") { try { m = JSON.parse(m); } catch { return; } }
+    if (m?.type === "approvalDecision") record(m.operation, m.allowed ? "已允许" : "已拒绝");
   });
   function decide(yes) {
     if (!pending) return;
@@ -34,6 +70,8 @@ window.Workbench = (() => {
     return new Promise(resolve => { pending = {name,resolve}; });
   }
   function draw() {
+    drawAudit();
+    if (Workbench.artifacts) Workbench.artifacts.draw();
     const chat = active?.chat || currentChat();
     const tasks = chat?.tasks || [];
     pause.hidden = !active;
@@ -89,7 +127,7 @@ window.Workbench = (() => {
   };
   pane.hidden = window.innerWidth < 1100;
   toggle.setAttribute("aria-expanded", String(!pane.hidden));
-  return { draw, resume, review, cancelReview: () => decide(false),
+  return { draw, drawAudit, resume, review, cancelReview: () => decide(false),
     begin(chat, previous) {
       if (previous) {
         previous.status = "运行中"; active = {chat,task:previous,base:previous.round}; draw(); return;
@@ -124,7 +162,7 @@ window.Workbench = (() => {
   };
 })();
 
-// Directory entries and previews are data, never HTML.
+// Directory entries, previews, and artifact index are data, never HTML.
 (() => {
   const el = id => document.getElementById(id);
   const status = el("fileStatus"), preview = el("filePreview"), entries = el("fileEntries");
@@ -153,7 +191,17 @@ window.Workbench = (() => {
           payload.content = (original.startsWith("\uFEFF") ? "\uFEFF" : "") + (original.includes("\r\n") ? name.replace(/\n/g,"\r\n") : name);
         } else if (action === "rename") payload.newName = name;
         else if (!removing) payload.path = [...parts,name].join("/");
-        await MC.host("fs."+action,payload); dialog.close(); await load(parts);
+        await MC.host("fs."+action,payload); dialog.close();
+        if ((action === "create" || action === "save") && Workbench.artifacts) {
+          const ch = typeof currentChat === "function" ? currentChat() : null;
+          Workbench.artifacts.record({ chatId: ch?.id || "", chatTitle: ch?.title || "", path: payload.path, kind: "file", bytes: payload.content ? new Blob([payload.content]).size : 0 });
+        } else if (action === "rename" && Workbench.artifacts) {
+          const dirParts = payload.path.split("/"); dirParts.pop();
+          Workbench.artifacts.rename(payload.path, [...dirParts, payload.newName].join("/"));
+        } else if (action === "remove" && Workbench.artifacts) {
+          Workbench.artifacts.markMissing(payload.path);
+        }
+        await load(parts);
       } catch(err) { el("fileError").textContent = err.message; }
       finally { ok.disabled = false; }
     };
@@ -219,12 +267,163 @@ window.Workbench = (() => {
       window.__milkHost = {...agentHostInfo(),workspace:r.workspace};
       el("filePath").textContent = ""; el("workspaceRoot").textContent = r.workspace;
       status.textContent = "已切换，点击加载目录查看文件"; renderAgentPanel();
+      if (Workbench.artifacts) Workbench.artifacts.reconcile();
     } catch (err) { status.textContent = err.message || String(err); }
     finally { Workbench.switching = false; }
   }
   el("pickWorkspace").onclick = () => changeWorkspace(false);
   el("resetWorkspace").onclick = () => changeWorkspace(true);
   el("closePreview").onclick = clear;
+
+  // Artifact Store & Viewer (aligned with APK data/artifact/ArtifactStore)
+  const fallbackArtifacts = [];
+  let flashLock = false;
+  function artifactStore() {
+    if (typeof state === "object" && state) {
+      if (!Array.isArray(state.artifacts)) state.artifacts = [];
+      return state.artifacts;
+    }
+    return fallbackArtifacts;
+  }
+  function currentWs() { return (typeof agentHostInfo === "function" ? agentHostInfo().workspace : window.__milkHost?.workspace) || ""; }
+  function cleanArtifactPath(p, kind) {
+    let s = String(p || "").trim();
+    if (!s) return "";
+    if (kind === "screenshot" && /^https?:\/\//i.test(s)) {
+      try { const u = new URL(s); s = u.origin + u.pathname; } catch {}
+    } else s = s.replace(/\\/g, "/").replace(/^\.\/+/, "");
+    return s.slice(0, 260);
+  }
+  function drawArtifacts() {
+    const box = el("artifactList"), stEl = el("artifactStatus");
+    if (!box) return;
+    const ws = currentWs();
+    const all = artifactStore();
+    const visible = ws ? all.filter(a => !a.workspace || a.workspace === ws) : all;
+    box.replaceChildren();
+    if (stEl && !flashLock) stEl.textContent = visible.length ? `当前工作区 ${visible.length} 项产物` : "暂无已记录产物";
+    for (const item of visible.slice(0, 60)) {
+      const row = document.createElement("div");
+      row.className = "artifact-row" + (item.missing ? " missing" : "");
+      const title = document.createElement("div");
+      title.textContent = (item.missing ? "[已移除] " : "") + (item.kind === "screenshot" ? "📷 " : "📄 ") + item.path;
+      const meta = document.createElement("small");
+      meta.textContent = `${item.bytes || 0} B · ${item.chatTitle || "工作区"}${item.updatedAt ? " · " + new Date(item.updatedAt).toLocaleTimeString() : ""}`;
+      const acts = document.createElement("div");
+      acts.className = "fileActions";
+      if (item.kind === "file" && !item.missing) {
+        const btnOpen = document.createElement("button");
+        btnOpen.className = "ghost small"; btnOpen.textContent = "预览";
+        btnOpen.onclick = () => { el("filesPanel").open = true; show(item.path, item.bytes || 0); };
+        acts.append(btnOpen);
+      }
+      if (item.chatId && typeof state === "object" && Array.isArray(state.chats) && typeof selectChat === "function") {
+        const ci = state.chats.findIndex(c => c && c.id === item.chatId);
+        if (ci >= 0) {
+          const btnChat = document.createElement("button");
+          btnChat.className = "ghost small"; btnChat.textContent = "定位会话";
+          btnChat.onclick = () => selectChat(ci);
+          acts.append(btnChat);
+        }
+      }
+      const btnDel = document.createElement("button");
+      btnDel.className = "ghost small"; btnDel.textContent = "移除索引";
+      btnDel.onclick = () => {
+        const list = artifactStore();
+        const ix = list.indexOf(item);
+        if (ix >= 0) { list.splice(ix, 1); if (typeof saveState === "function") try { saveState(); } catch {} drawArtifacts(); }
+      };
+      acts.append(btnDel);
+      row.append(title, meta, acts);
+      box.append(row);
+    }
+  }
+  function recordArtifact(entry) {
+    if (!entry) return;
+    const kind = ["file", "screenshot", "snippet"].includes(entry.kind) ? entry.kind : "file";
+    const path = cleanArtifactPath(entry.path, kind);
+    if (!path) return;
+    const ws = entry.workspace != null ? String(entry.workspace) : currentWs();
+    const list = artifactStore();
+    const idx = list.findIndex(a => a && a.path === path && a.kind === kind && (a.workspace || "") === ws);
+    const next = {
+      id: (idx >= 0 && list[idx].id) || ("art-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 6)),
+      chatId: String(entry.chatId || (idx >= 0 ? list[idx].chatId : "") || ""),
+      chatTitle: String(entry.chatTitle || (idx >= 0 ? list[idx].chatTitle : "") || "").slice(0, 48),
+      workspace: ws,
+      path,
+      kind,
+      bytes: Math.max(0, parseInt(entry.bytes, 10) || 0),
+      missing: false,
+      updatedAt: Date.now()
+    };
+    if (idx >= 0) list.splice(idx, 1);
+    list.unshift(next);
+    if (list.length > 120) list.length = 120;
+    if (typeof saveState === "function") try { saveState(); } catch {}
+    drawArtifacts();
+  }
+  function renameArtifact(oldPath, newPath) {
+    const o = cleanArtifactPath(oldPath, "file"), n = cleanArtifactPath(newPath, "file");
+    if (!o || !n) return;
+    const ws = currentWs();
+    for (const a of artifactStore()) {
+      if (a.kind === "file" && (!a.workspace || a.workspace === ws)) {
+        if (a.path === o) { a.path = n; a.missing = false; a.updatedAt = Date.now(); }
+        else if (a.path.startsWith(o + "/")) { a.path = n + a.path.slice(o.length); a.missing = false; a.updatedAt = Date.now(); }
+      }
+    }
+    if (typeof saveState === "function") try { saveState(); } catch {}
+    drawArtifacts();
+  }
+  function markMissing(relPath) {
+    const p = cleanArtifactPath(relPath, "file");
+    const ws = currentWs();
+    for (const a of artifactStore()) {
+      if (a.kind === "file" && a.path === p && (!a.workspace || a.workspace === ws)) a.missing = true;
+    }
+    if (typeof saveState === "function") try { saveState(); } catch {}
+    drawArtifacts();
+  }
+  async function reconcileArtifacts() {
+    const stEl = el("artifactStatus");
+    const ws = currentWs();
+    const files = artifactStore().filter(a => a.kind === "file" && (!ws || !a.workspace || a.workspace === ws));
+    if (!files.length) { drawArtifacts(); return { checked: 0, missing: 0 }; }
+    if (!window.MC || typeof MC.host !== "function" || (MC.hasBridge && !MC.hasBridge())) { drawArtifacts(); return { checked: 0, missing: 0 }; }
+    try {
+      const paths = [...new Set(files.map(f => f.path))].slice(0, 120);
+      const r = await MC.host("fs.stat", { paths });
+      const map = new Map((r.items || []).map(x => [x.path, x]));
+      let miss = 0;
+      for (const f of files) {
+        const hit = map.get(f.path);
+        if (hit) {
+          f.missing = !hit.exists;
+          if (hit.exists && typeof hit.size === "number") f.bytes = hit.size;
+          if (f.missing) miss++;
+        }
+      }
+      if (typeof saveState === "function") try { saveState(); } catch {}
+      if (stEl) {
+        flashLock = true;
+        stEl.textContent = `已核对 ${files.length} 个文件产物 · 缺失 ${miss} 项`;
+        setTimeout(() => { flashLock = false; }, 3000);
+      }
+      drawArtifacts();
+      return { checked: files.length, missing: miss };
+    } catch (err) {
+      if (stEl) stEl.textContent = "核对失败：" + (err.message || String(err));
+      return { checked: 0, missing: 0 };
+    }
+  }
+  if (el("artifactRefresh")) el("artifactRefresh").onclick = () => reconcileArtifacts();
+  if (el("artifactClear")) el("artifactClear").onclick = () => {
+    artifactStore().length = 0;
+    if (typeof saveState === "function") try { saveState(); } catch {}
+    drawArtifacts();
+  };
+  Workbench.artifacts = { record: recordArtifact, rename: renameArtifact, reconcile: reconcileArtifacts, markMissing, draw: drawArtifacts };
 })();
 
 (() => {
@@ -265,7 +464,8 @@ window.Workbench = (() => {
     t.output = (t.output + text).slice(-65536);
     if (t === current) render();
   }
-  window.chrome?.webview?.addEventListener("message", ({data:m}) => {
+  window.chrome?.webview?.addEventListener("message", ({data}) => {
+    let m = data; if (typeof m === "string") { try { m = JSON.parse(m); } catch { return; } }
     const t = sessions.get(String(m?.key)); if (!t) return;
     if (m.type === "termData") append(t,m.text);
     if (m.type === "termExit") { t.live = false; t.exited = true; append(t,"\n[会话已结束]\n"); }
